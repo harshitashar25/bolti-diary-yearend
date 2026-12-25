@@ -1,102 +1,77 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import { deleteLocalData } from "@/lib/client/db";
 import { getSetting, setSetting } from "@/lib/client/settings";
-import { resetDemoData, deleteAllData } from "@/lib/client/seed";
-import { getHealth, type Health } from "@/lib/client/api";
-import { SyntheticBanner, Banner } from "@/components/Banner";
-import { TopBar } from "@/components/TopBar";
+import { unsyncedCount } from "@/lib/client/sync";
+import { HOME, RequireRole, useSession, useUser } from "@/lib/client/session";
 import { RULES_VERSION } from "@/lib/core/rules";
 import { DISCLAIMER } from "@/lib/i18n/hi";
+import { LANGS, type Lang } from "@/lib/i18n/langs";
+import { useT, useUi } from "@/lib/i18n/ui";
+import { TopBar } from "@/components/TopBar";
+import { Banner } from "@/components/Banner";
 
-function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+function AshaSettings() {
+  const t = useT();
+  const s = useLiveQuery(async () => ({ consent: await getSetting("consent", false), lang: await getSetting<Lang>("lang", "hi-IN") }), []);
+  if (!s) return null;
   return (
-    <button
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-      className={`relative h-9 w-16 shrink-0 rounded-full transition ${on ? "bg-brand" : "bg-gray-300"}`}
-    >
-      <span
-        className={`absolute top-1 h-7 w-7 rounded-full bg-white shadow transition ${on ? "left-8" : "left-1"}`}
-      />
-      <span className="sr-only">{on ? "on" : "off"}</span>
-    </button>
+    <section className="card grid gap-4">
+      <label><span className="label">{t("मैं इस भाषा में बोलती हूँ", "The language I speak")}</span>
+        <select className="input" value={s.lang} onChange={(e) => void setSetting("lang", e.target.value)}>{LANGS.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}</select>
+      </label>
+      <label className="flex min-h-tap items-center gap-3">
+        <input type="checkbox" className="h-6 w-6 accent-[#0b6b57]" checked={s.consent} onChange={(e) => void setSetting("consent", e.target.checked)} />
+        {t("मेरी आवाज़ लिखने के लिए Sarvam AI को भेजी जा सकती है", "My recordings may be sent to Sarvam AI to be written down")}
+      </label>
+    </section>
+  );
+}
+
+function Settings() {
+  const t = useT();
+  const { ui, setUi } = useUi();
+  const user = useUser();
+  const { signOut } = useSession();
+  const [problem, setProblem] = useState("");
+  const role = { asha: t("आशा", "ASHA"), anm: t("एएनएम", "Nurse"), admin: t("सुपरवाइज़र", "Supervisor") }[user.role];
+  const leave = async () => {
+    if (user.role === "asha" && (await unsyncedCount()) > 0 && !confirm(t("कुछ विज़िट अभी भेजी नहीं गईं और इस फ़ोन से मिट जाएँगी। फिर भी साइन आउट करें?", "Some visits have not been sent yet and will be erased from this phone. Sign out anyway?"))) return;
+    try {
+      // Server first: if that fails she is still signed in and nothing has been erased.
+      await signOut(async () => void (user.role === "asha" && (await deleteLocalData())));
+    } catch {
+      setProblem(t("साइन आउट के लिए इंटरनेट चाहिए।", "Signing out needs the internet."));
+    }
+  };
+  return (
+    <>
+      <TopBar title={t("सेटिंग", "Settings")} back={HOME[user.role]} />
+      <main className="mx-auto grid max-w-md gap-4 p-4 pb-16">
+        <section className="card">
+          <p className="text-xl font-bold">{user.name}</p>
+          <p className="text-ink-soft">{role}, {user.orgName}, {user.village}</p>
+        </section>
+        {user.role === "asha" && <AshaSettings />}
+        <section className="card">
+          <label><span className="label">{t("स्क्रीन की भाषा", "Screen language")}</span>
+            <select className="input" value={ui} onChange={(e) => setUi(e.target.value as "hi" | "en")}><option value="hi">हिन्दी</option><option value="en">English</option></select>
+          </label>
+        </section>
+        {problem && <Banner tone="danger">{problem}</Banner>}
+        <button className="btn-outline" onClick={() => void leave()}>{t("साइन आउट", "Sign out")}</button>
+        {user.role === "asha" && <p className="text-ink-soft">{t("साइन आउट करने पर इस फ़ोन से सारे रिकॉर्ड मिट जाते हैं। सर्वर पर रहते हैं।", "Signing out erases the records from this phone. They stay on the server.")}</p>}
+        <p className="text-sm text-ink-soft">{DISCLAIMER} Rules {RULES_VERSION}.</p>
+      </main>
+    </>
   );
 }
 
 export default function SettingsPage() {
-  const s = useLiveQuery(async () => ({
-    consent: await getSetting<boolean>("consent", false),
-    overseas: await getSetting<boolean>("overseas", false),
-  }));
-  const [health, setHealth] = useState<Health | null>(null);
-  const [msg, setMsg] = useState("");
-  useEffect(() => void getHealth(true).then(setHealth), []);
-  const yesno = (b?: boolean) => (b ? "✓ set" : "✗ not set");
-
   return (
-    <>
-      <SyntheticBanner />
-      <TopBar title="सेटिंग्स" />
-      <main className="mx-auto grid grid-cols-1 max-w-md gap-3 p-4 pb-16">
-        {msg && <Banner tone="ok">{msg}</Banner>}
-        <section className="card grid gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex-1">
-              <p className="font-bold">सहमति (Consent)</p>
-              <p className="text-sm text-gray-500">माइक और आवाज़-सेवा के लिए</p>
-            </div>
-            <Toggle on={!!s?.consent} onChange={(v) => void setSetting("consent", v)} label="Consent" />
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="flex-1">
-              <p className="font-bold">Allow overseas fallback (demo only)</p>
-              <p className="text-sm text-gray-500">Sarvam fail हो तो Whisper (Groq/OpenAI)</p>
-            </div>
-            <Toggle
-              on={!!s?.overseas}
-              onChange={(v) => void setSetting("overseas", v)}
-              label="Overseas fallback"
-            />
-          </div>
-          {s?.overseas && <Banner tone="danger">audio leaves India – आवाज़ भारत से बाहर जा सकती है</Banner>}
-        </section>
-
-        <section className="card">
-          <p className="mb-2 font-bold">Key status</p>
-          <ul className="text-sm">
-            <li>Sarvam (STT / TTS / LLM): {yesno(health?.keys.sarvam)}</li>
-            <li>LLM: {yesno(health?.keys.llm)}</li>
-            <li>Whisper fallback: {yesno(health?.keys.whisper)}</li>
-          </ul>
-          <p className="mt-2 text-xs text-gray-500">
-            Version {health?.version ?? "?"} · rules {RULES_VERSION}
-          </p>
-        </section>
-
-        <section className="card grid gap-2">
-          <button
-            className="btn-outline"
-            onClick={async () => {
-              await resetDemoData();
-              setMsg("डेमो डेटा आज की तारीख़ से फिर से बना दिया (सहमति बनी रही)।");
-            }}
-          >
-            ↺ Reset demo data
-          </button>
-          <button
-            className="btn border-2 border-danger text-danger"
-            onClick={() => {
-              if (confirm("सारा डेटा (सहमति समेत) इस ब्राउज़र से मिटा दें?")) void deleteAllData();
-            }}
-          >
-            🗑 Delete all data
-          </button>
-        </section>
-        <p className="text-xs text-gray-500">{DISCLAIMER}</p>
-      </main>
-    </>
+    <RequireRole roles={["asha", "anm", "admin"]}>
+      <Settings />
+    </RequireRole>
   );
 }

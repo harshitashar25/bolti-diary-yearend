@@ -5,15 +5,17 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        brand: { DEFAULT: "#0b6b57", dark: "#08503f", light: "#e6f2ef" },
-        warn: { DEFAULT: "#f59e0b", light: "#fef3c7" },
-        danger: { DEFAULT: "#dc2626", light: "#fee2e2" },
+        brand: { DEFAULT: "#0b6b57", dark: "#084c3e", light: "#dff0ea" },
+        ink: { DEFAULT: "#17231f", soft: "#51625c" },
+        page: "#eef3f0",
+        rule: "#c9d9d2",
+        mark: "#ffe27a",
+        warn: { DEFAULT: "#d98200", light: "#fdf0d2" },
+        danger: { DEFAULT: "#c1121f", light: "#fde4e3" },
       },
-      fontFamily: {
-        sans: ['"Noto Sans Devanagari"', "Inter", "system-ui", "sans-serif"],
-      },
-      minHeight: { tap: "56px" },
-      minWidth: { tap: "56px" },
+      fontFamily: { sans: ['"Anek Devanagari Variable"', "system-ui", "sans-serif"] },
+      minHeight: { tap: "52px" },
+      minWidth: { tap: "52px" },
     },
   },
   plugins: [],

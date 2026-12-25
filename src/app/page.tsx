@@ -1,255 +1,176 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useLiveQuery } from "dexie-react-hooks";
-import { db } from "@/lib/client/db";
-import { getSetting, setSetting } from "@/lib/client/settings";
-import { getHealth, useLiveMode, type Health } from "@/lib/client/api";
-import { todayStr } from "@/lib/client/seed";
-import { addDays, toUtcMs } from "@/lib/core/dates";
-import { ASHA } from "@/lib/core/seedData";
-import { SyntheticBanner, Banner } from "@/components/Banner";
-import { TopBar } from "@/components/TopBar";
-import { MicButton } from "@/components/MicButton";
-import { DemoSheet } from "@/components/DemoSheet";
-import { Sheet } from "@/components/Sheet";
-import { unlockAudio, playPhrase } from "@/lib/audio/play";
+import { HOME, useSession } from "@/lib/client/session";
+import type { UserRole } from "@/lib/server/auth";
+import { Banner } from "@/components/Banner";
 
-function weekStart(today: string): string {
-  const dow = new Date(toUtcMs(today)).getUTCDay(); // 0 Sun
-  return addDays(today, -((dow + 6) % 7));
+// One invented visit, written out: which words fill which column.
+const PARTS: { text: string; row?: number }[] = [
+  { text: "वार्ड तीन वाली सुनीता", row: 0 },
+  { text: " के घर गई। बच्चा " },
+  { text: "सात दिन का", row: 1 },
+  { text: " है। वज़न " },
+  { text: "दो पॉइंट तीन किलो", row: 2 },
+  { text: "। " },
+  { text: "दूध ठीक से पी रहा है", row: 3 },
+  { text: "। " },
+  { text: "झटके नहीं आए", row: 4 },
+  { text: "। " },
+  { text: "साँस तेज़ चल रही है", row: 5 },
+  { text: "।" },
+];
+const ROWS = [
+  ["Family", "Sunita's baby, ward 3"],
+  ["Age", "7 days"],
+  ["Weight", "2.3 kg"],
+  ["Feeding", "Feeding well"],
+  ["Fits", "No"],
+  ["Breathing fast", "Yes"],
+];
+
+function Example() {
+  const [on, setOn] = useState<number | null>(null);
+  return (
+    <figure className="grid gap-3">
+      <p lang="hi" className="rounded-2xl bg-brand-dark p-5 text-xl leading-loose text-white sm:text-2xl sm:leading-loose">
+        {PARTS.map((p, i) =>
+          p.row === undefined ? (
+            <span key={i}>{p.text}</span>
+          ) : (
+            <button
+              key={i}
+              onMouseEnter={() => setOn(p.row!)}
+              onFocus={() => setOn(p.row!)}
+              onClick={() => setOn(p.row!)}
+              onMouseLeave={() => setOn(null)}
+              onBlur={() => setOn(null)}
+              className={`rounded px-1 text-left underline decoration-2 underline-offset-8 ${on === p.row ? "bg-mark text-ink decoration-transparent" : p.row === 5 ? "decoration-[#ff9d94]" : "decoration-mark"}`}
+            >
+              {p.text}
+            </button>
+          ),
+        )}
+      </p>
+      <div className="register text-ink">
+        <ol>
+          {ROWS.map(([k, v], i) => (
+            <li key={k} className={`flex items-center border-b border-rule py-2 pr-4 transition-colors last:border-0 ${on === i ? "bg-mark" : i === 5 ? "bg-danger-light" : ""}`}>
+              <span className="w-10 shrink-0 text-center text-sm text-ink-soft">{i + 1}</span>
+              <span className="flex-1 pl-3">{k}</span>
+              <b className={i === 5 ? "text-danger" : ""}>{v}</b>
+            </li>
+          ))}
+        </ol>
+      </div>
+      <figcaption className="text-ink-soft">
+        An invented visit. Every column keeps the exact words it came from: point at a phrase to see. Row 6 matches a danger rule, so the nurse is alerted.
+      </figcaption>
+    </figure>
+  );
 }
 
-export default function Home() {
-  const router = useRouter();
-  const today = todayStr();
-  const [health, setHealth] = useState<Health | null>(null);
-  const [demoOpen, setDemoOpen] = useState(false);
-  const [consentOpen, setConsentOpen] = useState(false);
-  const [online, setOnline] = useState(true);
+const SARVAM = [
+  ["Saaras", "writes down the visit. It is told the names of the families this ASHA looks after, so it hears them correctly."],
+  ["Sarvam 105B", "puts each statement in the right register column, with the words that prove it."],
+  ["Prism", "answers the danger questions separately. If it disagrees with 105B, the ASHA is asked."],
+  ["Mayura", "turns questions, alerts and family advice into the listener's language."],
+  ["Bulbul", "says them out loud, so nobody has to read a screen."],
+];
 
-  const settings = useLiveQuery(async () => {
-    const consent = await getSetting<boolean>("consent", false);
-    const dismissed = await getSetting<boolean>("consentBannerDismissed", false);
-    return { consent, dismissed };
-  }, []);
-  const due = useLiveQuery(() => db().dueList.toArray(), [], []);
-  const bens = useLiveQuery(() => db().beneficiaries.toArray(), [], []);
-  const visits = useLiveQuery(() => db().visits.orderBy("createdAt").reverse().toArray(), [], []);
-  const waiting = useLiveQuery(
-    async () =>
-      (await db().pendingAudio.toArray()).filter((a) => a.context.kind === "visit" && !a.context.visitId)
-        .length,
-    [],
-    0,
-  );
-
-  useEffect(() => {
-    void getHealth().then(setHealth);
-    setOnline(navigator.onLine);
-    const on = () => setOnline(true);
-    const off = () => setOnline(false);
-    window.addEventListener("online", on);
-    window.addEventListener("offline", off);
-    if (new URLSearchParams(window.location.search).get("demo")) setDemoOpen(true);
-    return () => {
-      window.removeEventListener("online", on);
-      window.removeEventListener("offline", off);
-    };
-  }, []);
-
-  const ws = weekStart(today);
-  const we = addDays(ws, 6);
-  const weekDue = due.filter((x) => x.date >= ws && x.date <= we);
-  // Households whose due visit this week is done (not the number of saved records).
-  const weekDone = weekDue.filter((x) => x.done).length;
-  const openToday = due.filter((x) => !x.done && x.date <= today);
-  // Today's list keeps finished visits (ticked, at the bottom) so the list always matches the counter.
-  const doneToday = due.filter((x) => x.done && x.completedDate === today);
-  const todayList = [...openToday, ...doneToday];
-  const drafts = visits.filter((v) => v.status !== "confirmed");
-  const benName = (id: string | null) => bens.find((b) => b.id === id)?.labelHi ?? "परिवार नहीं चुना";
-
-  const live = useLiveMode();
-
-  const startMic = async () => {
-    await unlockAudio();
-    if (!settings?.consent) return setConsentOpen(true);
-    router.push("/listen?live=1");
+export default function Landing() {
+  const { session, practise } = useSession();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const user = session?.user;
+  const go = async (role: UserRole) => {
+    setBusy(role);
+    setError("");
+    try {
+      await practise(role);
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy("");
+    }
   };
 
   return (
     <>
-      <SyntheticBanner />
-      <TopBar title="Bolti Diary" back={null} />
-      <main className="mx-auto grid grid-cols-1 max-w-md gap-4 p-4 pb-16">
-        {settings && !settings.dismissed && (
-          <Banner tone="info" onClose={() => void setSetting("consentBannerDismissed", true)}>
-            माइक और आवाज़-सेवा (Sarvam) इस्तेमाल करने से पहले सहमति चाहिए। आवाज़ सिर्फ़ लिखने के लिए भेजी जाती है और रिकॉर्ड
-            सेव होते ही मिटा दी जाती है।{" "}
-            {!settings.consent && (
-              <button
-                className="btn mt-1 min-h-tap bg-brand px-4 text-white"
-                onClick={async () => {
-                  await setSetting("consent", true);
-                  await setSetting("consentBannerDismissed", true);
-                }}
-              >
-                सहमत हूँ
-              </button>
-            )}
-          </Banner>
-        )}
-
-        <div>
-          <p className="text-gray-600">
-            नमस्ते, {ASHA.nameHi} 🙏{" "}
-            <button
-              className="min-h-tap min-w-tap text-xl"
-              aria-label="सुनिए"
-              onClick={() => void playPhrase("welcome")}
-            >
-              🔊
-            </button>
-          </p>
-          <h1 className="text-3xl font-extrabold text-brand">आज का काम</h1>
-          <p className="text-sm text-gray-500">
-            {ASHA.id} · {ASHA.village} · {today}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <span className="chip bg-brand-light text-brand-dark">
-            📒 इस हफ़्ते: {weekDone}/{weekDue.length} visits documented
-          </span>
-          {!online && <span className="chip bg-gray-200 text-gray-800">📴 ऑफ़लाइन</span>}
-          {waiting > 0 && (
-            <span className="chip bg-warn-light text-amber-900">⏳ {waiting} visits waiting</span>
-          )}
-        </div>
-
-        {health && !health.keys.sarvam && (
-          <Banner tone="warn">
-            <b>Speech key not set – Demo Mode चलाइए</b>
-            <br />
-            <span className="text-xs">Key not set – Demo Mode chalaiye</span>
-            <br />
-            <span className="text-xs">
-              🎤 माइक फिर भी चलेगा: Chrome की आवाज़-पहचान (Browser STT, demo only)
-            </span>
-          </Banner>
-        )}
-
-        <div className="card flex flex-col items-center gap-4 py-6">
-          <MicButton onClick={() => void startMic()} />
-          <p className="text-center text-sm text-gray-600">
-            विज़िट के बारे में 45 सेकंड तक बोलिए – नाम, वार्ड, वज़न, बुखार, दूध, साँस…
-          </p>
-          {live === false && (
-            <button
-              className="btn min-h-[60px] w-full rounded-full border-4 border-warn bg-warn-light text-lg font-extrabold tracking-wide text-amber-900"
-              onClick={() => {
-                void unlockAudio();
-                setDemoOpen(true);
-              }}
-            >
-              ▶ DEMO MODE
-            </button>
-          )}
-        </div>
-
-        {drafts.length > 0 && (
-          <section className="card">
-            <h2 className="mb-2 font-bold">अधूरे रिकॉर्ड (हाँ बाक़ी)</h2>
-            <ul className="grid gap-2">
-              {drafts.slice(0, 5).map((v) => (
-                <li key={v.id}>
-                  <Link href={`/review/${v.id}`} className="btn-outline w-full justify-between">
-                    <span>{benName(v.beneficiaryId)}</span>
-                    <span className="text-xs">{v.type} · देखें →</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        <section>
-          <h2 className="mb-2 font-bold">
-            आज की विज़िट ({openToday.length} बाक़ी · {doneToday.length} हो गईं)
-          </h2>
-          <ul className="grid gap-2">
-            {todayList.map((d) => (
-              <li key={d.id} className={`card flex items-center gap-3 ${d.done ? "opacity-70" : ""}`}>
-                <span className="text-2xl" aria-hidden>
-                  {d.type === "HBNC" ? "👶" : "🤰"}
-                </span>
-                <div className="flex-1">
-                  <p className="font-semibold">{d.labelHi}</p>
-                  <p className="text-xs text-gray-500">
-                    {d.type === "HBNC" ? "HBNC – नवजात विज़िट" : "ANC – गर्भवती विज़िट"}
-                  </p>
-                </div>
-                {d.done ? (
-                  d.doneVisitId ? (
-                    <Link
-                      href={`/review/${d.doneVisitId}`}
-                      className="chip min-h-tap bg-brand-light text-brand-dark"
-                    >
-                      ✓ हो गई
-                    </Link>
-                  ) : (
-                    <span className="chip bg-brand-light text-brand-dark">✓ हो गई</span>
-                  )
-                ) : (
-                  <span className="chip bg-gray-100 text-gray-700">बाक़ी</span>
-                )}
-              </li>
-            ))}
-            {!openToday.length && <li className="text-gray-500">आज की सारी विज़िट हो गईं ✓</li>}
-          </ul>
+      <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-2">
+        <span className="text-xl font-bold text-brand">Bolti Diary <span lang="hi" className="font-medium">बोलती डायरी</span></span>
+        <nav>{user ? <Link href={HOME[user.role]} className="btn-quiet">Open the app</Link> : <Link href="/login" className="btn-quiet">Sign in</Link>}</nav>
+      </header>
+      <main>
+        <section className="mx-auto grid max-w-6xl items-start gap-10 px-4 pb-16 pt-8 lg:grid-cols-[1fr_1.05fr] lg:pt-14">
+          <div>
+            <h1 className="text-4xl font-bold leading-[1.1] sm:text-6xl">Say the visit once. The register fills itself.</h1>
+            <p className="mt-5 max-w-xl text-xl leading-relaxed">
+              India&apos;s ASHA workers visit newborns and pregnant women at home, then copy it all into paper registers. With Bolti Diary she tells her phone what she saw. If she mentions a danger sign, the nurse is alerted straight away, and her answer comes back.
+            </p>
+            <div className="mt-7 flex flex-wrap gap-3">
+              <button className="btn-primary min-h-[60px] px-6 text-lg" disabled={!!busy} onClick={() => void go("asha")}>{busy === "asha" ? "Setting up your team…" : "Try it as an ASHA"}</button>
+              <button className="btn-outline min-h-[60px] px-6 text-lg" disabled={!!busy} onClick={() => void go("anm")}>{busy === "anm" ? "Setting up your team…" : "See the nurse's desk"}</button>
+            </div>
+            <p className="mt-3 text-ink-soft">No sign-up. You get a private practice team with invented families, deleted after 48 hours.</p>
+            {error && <div className="mt-3"><Banner tone="danger">{error}</Banner></div>}
+          </div>
+          <Example />
         </section>
 
-        <nav className="grid grid-cols-2 gap-2">
-          <Link href="/anm" className="btn-outline">
-            ANM डैशबोर्ड
-          </Link>
-          <Link href="/settings" className="btn-outline">
-            सेटिंग्स
-          </Link>
-        </nav>
-      </main>
+        <section className="bg-white py-16">
+          <div className="mx-auto max-w-6xl px-4">
+            <h2 className="text-3xl font-bold sm:text-4xl">One visit, three people</h2>
+            <div className="mt-8 grid gap-8 md:grid-cols-3">
+              <div>
+                <h3 className="text-2xl font-bold text-brand">The ASHA speaks</h3>
+                <p className="mt-2 text-lg">In Hindi or ten other languages. If something important was left out, she is asked, up to three questions, and can answer by voice. With no signal the recording waits on her phone.</p>
+              </div>
+              <div>
+                <h3 className="text-2xl font-bold text-brand">The nurse answers</h3>
+                <p className="mt-2 text-lg">Danger signs reach her before the record is even finished. She says she is coming, or sends the family to the health centre. The ASHA sees the reply on her phone.</p>
+              </div>
+              <div>
+                <h3 className="text-2xl font-bold text-brand">The supervisor sees coverage</h3>
+                <p className="mt-2 text-lg">Which houses were visited this month, by whom, and which ward has nobody. It is counted from the visits themselves, not reported separately.</p>
+              </div>
+            </div>
+          </div>
+        </section>
 
-      <DemoSheet open={demoOpen} onClose={() => setDemoOpen(false)} />
-      <Sheet open={consentOpen} onClose={() => setConsentOpen(false)} title="सहमति (Consent)">
-        <p>
-          माइक से आपकी आवाज़ रिकॉर्ड होगी और लिखने के लिए Sarvam (भारत) को भेजी जाएगी। रिकॉर्ड सेव होते ही आवाज़ मिटा दी
-          जाएगी। सिर्फ़ नकली डेमो डेटा बोलिए।
-        </p>
-        <div className="mt-4 grid gap-2">
-          <button
-            className="btn-primary"
-            onClick={async () => {
-              await setSetting("consent", true);
-              await setSetting("consentBannerDismissed", true);
-              setConsentOpen(false);
-              router.push("/listen?live=1");
-            }}
-          >
-            सहमत हूँ – शुरू करें
-          </button>
-          <button
-            className="btn-outline"
-            onClick={() => {
-              setConsentOpen(false);
-              if (live === false) setDemoOpen(true);
-            }}
-          >
-            {live === false ? "नहीं – DEMO MODE" : "नहीं"}
-          </button>
-        </div>
-      </Sheet>
+        <section className="mx-auto grid max-w-6xl gap-12 px-4 py-16 lg:grid-cols-2">
+          <div>
+            <h2 className="text-3xl font-bold sm:text-4xl">The AI writes. It does not decide.</h2>
+            <ul className="mt-6 grid gap-4 text-lg">
+              <li><b>No evidence, no entry.</b> If a value cannot be traced to words she said, the column stays empty.</li>
+              <li><b>Silence is not “no”.</b> A sign nobody mentioned is marked as not said, never as absent.</li>
+              <li><b>Fixed rules raise alerts.</b> They are written down, versioned and run on the server. A model never picks who is in danger.</li>
+              <li><b>She has the last word.</b> The record is read back to her and saved only when she says yes.</li>
+            </ul>
+          </div>
+          <div>
+            <h2 className="text-3xl font-bold sm:text-4xl">Built on Sarvam</h2>
+            <dl className="mt-6 divide-y divide-rule border-y border-rule text-lg">
+              {SARVAM.map(([k, v]) => (
+                <div key={k} className="grid gap-x-4 py-3 sm:grid-cols-[9rem_1fr]"><dt className="font-bold text-brand">{k}</dt><dd>{v}</dd></div>
+              ))}
+            </dl>
+          </div>
+        </section>
+
+        <section className="bg-brand-dark py-14 text-white">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-6 px-4">
+            <div>
+              <h2 className="text-3xl font-bold">Run it with your own team</h2>
+              <p className="mt-2 max-w-xl text-lg">Add your wards, ASHAs and nurse. Each person signs in with a phone number and PIN and sees only what is theirs.</p>
+            </div>
+            <Link href="/start" className="btn min-h-[60px] bg-white px-6 text-lg text-brand-dark hover:bg-brand-light">Start a team</Link>
+          </div>
+        </section>
+      </main>
+      <footer className="mx-auto max-w-6xl px-4 py-8 text-ink-soft">
+        <p className="max-w-3xl">Built for the Sarvam Year-End Hackathon. It is not a medical device, and its alert limits have not been clinically validated. Please do not enter real patients&apos; details.</p>
+        <a className="mt-2 inline-flex min-h-tap items-center underline" href="https://github.com/harshitashar25/bolti-diary-yearend">Source code on GitHub</a>
+      </footer>
     </>
   );
 }

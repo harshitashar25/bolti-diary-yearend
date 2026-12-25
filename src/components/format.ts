@@ -1,38 +1,43 @@
 import type { FieldDef, FieldValue, RecordField } from "@/lib/core/types";
-import { ENUM_HI } from "@/lib/i18n/hi";
+import { ENUM_EN, ENUM_HI } from "@/lib/i18n/hi";
 
-export function fmtValue(v: FieldValue, def?: Pick<FieldDef, "type" | "unit">): string {
+export type T = (hi: string, en: string) => string;
+
+export function fmtValue(v: FieldValue | undefined, t: T, def?: Pick<FieldDef, "type" | "unit">): string {
   if (v === null || v === undefined || v === "") return "—";
-  if (typeof v === "boolean") return v ? "हाँ (yes)" : "नहीं (no)";
-  if (def?.type === "enum") return `${ENUM_HI[String(v)] ?? v}`;
+  if (typeof v === "boolean") return v ? t("हाँ", "Yes") : t("नहीं", "No");
+  if (def?.type === "enum") return t(ENUM_HI[String(v)] ?? String(v), ENUM_EN[String(v)] ?? String(v));
   if (typeof v === "number") return `${Math.round(v * 100) / 100}${def?.unit ? ` ${def.unit}` : ""}`;
   return String(v);
 }
 
-export function statusLabel(f: RecordField | undefined): { text: string; cls: string; dot: string } {
-  if (!f || f.status === "missing") return { text: "बाक़ी", cls: "text-gray-500", dot: "bg-gray-300" };
-  if (f.status === "needs_confirmation") return { text: "जाँचें", cls: "text-amber-700", dot: "bg-warn" };
-  return { text: "ठीक", cls: "text-brand", dot: "bg-brand" };
+export function statusLabel(f: RecordField | undefined, t: T): { text: string; cls: string } | null {
+  if (!f || f.status === "missing") return { text: t("नहीं बताया", "Not said"), cls: "text-ink-soft" };
+  if (f.status === "needs_confirmation") return { text: t("जाँचें", "Please check"), cls: "text-amber-800" };
+  return null;
 }
 
-export function sourceIcon(f: RecordField | undefined): { icon: string; label: string } {
+export function sourceLabel(f: RecordField | undefined, t: T): string {
   switch (f?.source) {
     case "derived":
-      return { icon: "⚙", label: "derived" };
+      return t("अपने-आप", "worked out");
     case "manual":
-      return { icon: "✍", label: "manual" };
+      return t("हाथ से", "by hand");
     case "followup":
-      return { icon: "🎤", label: "सवाल का जवाब" };
+      return t("सवाल का जवाब", "answered");
     default:
-      return { icon: "🎤", label: "spoken" };
+      return t("बोला गया", "spoken");
   }
 }
+export const fmtDate = (d: string | null | undefined, t: T) =>
+  d ? new Date(`${d}T00:00:00`).toLocaleDateString(t("hi-IN", "en-IN"), { day: "numeric", month: "short" }) : "—";
+export const fmtWhen = (d: string | number, t: T) =>
+  new Date(d).toLocaleString(t("hi-IN", "en-IN"), { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
-export function providerBadge(sttProvider: string, demo: boolean): string {
-  if (demo) return "Demo replay";
-  if (sttProvider === "sarvam") return "Sarvam";
-  if (sttProvider === "whisper-fallback") return "Fallback STT (overseas)";
-  if (sttProvider === "manual") return "Manual";
-  if (sttProvider === "browser") return "Browser STT (Chrome, demo)";
-  return sttProvider;
+export type ReplyAction = "seen" | "visiting" | "refer";
+/** The nurse's reply, as the ASHA reads it. */
+export function replyText(a: ReplyAction, t: T): string {
+  if (a === "visiting") return t("एएनएम ख़ुद आ रही हैं", "The nurse is coming");
+  if (a === "refer") return t("आज ही स्वास्थ्य केंद्र भेजिए", "Send them to the health centre today");
+  return t("एएनएम ने देख लिया", "The nurse has seen it");
 }

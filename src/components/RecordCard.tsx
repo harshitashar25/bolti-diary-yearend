@@ -1,64 +1,53 @@
 "use client";
 import { useState } from "react";
-import type { RecordFields, VisitType } from "@/lib/core/types";
+import type { RecordField, RecordFields, VisitType, FieldDef } from "@/lib/core/types";
 import { schemaFor } from "@/lib/core/schemas";
-import { FieldRow } from "./FieldRow";
+import { useT } from "@/lib/i18n/ui";
+import { fmtValue, sourceLabel, statusLabel } from "./format";
 
-export function RecordCard({
-  type,
-  fields,
-  onFieldTap,
-}: {
-  type: VisitType;
-  fields: RecordFields;
-  onFieldTap: (id: string) => void;
-}) {
-  const schema = schemaFor(type);
-  const [showDerived, setShowDerived] = useState(false);
+function Row({ n, hi, en, def, field, danger, onTap }: { n: number; hi: string; en: string; def?: FieldDef; field?: RecordField; danger?: boolean; onTap?: () => void }) {
+  const t = useT();
+  const st = statusLabel(field, t);
+  const Tag = onTap ? "button" : "div";
   return (
-    <section className="card">
-      <h2 className="mb-1 text-lg font-bold text-brand">
-        {schema.titleHi} <span className="text-sm font-normal text-gray-500">{schema.titleEn}</span>
-      </h2>
-      <div>
-        {schema.fields.map((d) => (
-          <FieldRow
-            key={d.id}
-            label={d.labelHi}
-            labelEn={d.labelEn}
-            def={d}
-            field={fields[d.id]}
-            required={d.required}
-            onTap={() => onFieldTap(d.id)}
-          />
-        ))}
-      </div>
-      <button className="btn mt-2 w-full text-brand" onClick={() => setShowDerived((x) => !x)}>
-        ⚙ {showDerived ? "अपने-आप भरे खाने छुपाएँ" : `अपने-आप भरे खाने देखें (${schema.derived.length})`}
-      </button>
-      {showDerived && (
-        <div>
-          {schema.derived.map((d) => (
-            <FieldRow key={d.id} label={d.labelHi} labelEn={d.labelEn} field={fields[d.id]} />
-          ))}
-        </div>
-      )}
-    </section>
+    <li className="border-b border-rule last:border-0">
+      <Tag
+        onClick={onTap}
+        className={`flex min-h-tap w-full items-center gap-3 py-2 pr-3 text-left ${onTap ? "hover:bg-brand-light/60" : ""} ${danger ? "bg-danger-light" : ""}`}
+      >
+        <span className="w-10 shrink-0 text-center text-sm text-ink-soft">{n}</span>
+        <span className="min-w-0 flex-1 font-medium leading-tight">{t(hi, en)}</span>
+        <span className="max-w-[45%] text-right leading-tight">
+          <span className={`block break-words font-bold ${danger ? "text-danger" : ""}`}>{fmtValue(field?.value, t, def)}</span>
+          <span className={`block text-sm ${st?.cls ?? "text-ink-soft"}`}>{st?.text ?? sourceLabel(field, t)}</span>
+        </span>
+      </Tag>
+    </li>
   );
 }
 
-export function SmallCard({ title, rows }: { title: string; rows: [string, string][] }) {
+/** One page of the HBNC or ANC register. Tapping a row shows the words it came from. */
+export function RecordCard({ type, fields, dangerIds, onFieldTap }: { type: VisitType; fields: RecordFields; dangerIds?: Set<string>; onFieldTap?: (id: string) => void }) {
+  const schema = schemaFor(type);
+  const t = useT();
+  const [more, setMore] = useState(false);
   return (
-    <section className="card">
-      <h2 className="mb-1 text-base font-bold text-brand">{title}</h2>
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
-        {rows.map(([k, v]) => (
-          <div key={k} className="contents">
-            <dt className="text-gray-500">{k}</dt>
-            <dd className="font-semibold">{v}</dd>
-          </div>
+    <section className="register">
+      <h2 className="border-b border-rule py-2 pl-14 pr-3 font-bold text-brand">{t(schema.titleHi, schema.titleEn)}</h2>
+      <ol>
+        {schema.fields.map((d, i) => (
+          <Row key={d.id} n={i + 1} hi={d.labelHi} en={d.labelEn} def={d} field={fields[d.id]} danger={dangerIds?.has(d.id)} onTap={onFieldTap && (() => onFieldTap(d.id))} />
         ))}
-      </dl>
+        {more &&
+          schema.derived.map((d, i) => (
+            <Row key={d.id} n={schema.fields.length + i + 1} hi={d.labelHi} en={d.labelEn} field={fields[d.id]} />
+          ))}
+      </ol>
+      <button className="btn-quiet relative w-full rounded-none border-t border-rule bg-white" aria-expanded={more} onClick={() => setMore((x) => !x)}>
+        {more
+          ? t("अपने-आप भरे खाने छुपाएँ", "Hide the columns filled automatically")
+          : t(`अपने-आप भरे ${schema.derived.length} खाने देखें`, `Show ${schema.derived.length} columns filled automatically`)}
+      </button>
     </section>
   );
 }

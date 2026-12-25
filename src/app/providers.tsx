@@ -1,25 +1,24 @@
 "use client";
 import { useEffect } from "react";
-import { initQueue } from "@/lib/client/queue";
-import { ensureSeed } from "@/lib/client/seed";
 import { unlockAudio } from "@/lib/audio/play";
 import { SoundGate } from "@/components/SoundGate";
+import { SessionProvider } from "@/lib/client/session";
+import { UiProvider } from "@/lib/i18n/ui";
 
 export default function Providers({ children }: { children: React.ReactNode }) {
   useEffect(() => {
-    void ensureSeed().catch(() => undefined);
-    const stopQueue = initQueue();
     const unlock = () => void unlockAudio();
     window.addEventListener("pointerdown", unlock, { once: true });
-    return () => {
-      stopQueue();
-      window.removeEventListener("pointerdown", unlock);
-    };
+    if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator)
+      navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    return () => window.removeEventListener("pointerdown", unlock);
   }, []);
   return (
-    <>
-      {children}
-      <SoundGate />
-    </>
+    <UiProvider>
+      <SessionProvider>
+        {children}
+        <SoundGate />
+      </SessionProvider>
+    </UiProvider>
   );
 }

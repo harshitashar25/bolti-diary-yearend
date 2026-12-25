@@ -1,22 +1,14 @@
 "use client";
-import Link from "next/link";
+import { useT } from "@/lib/i18n/ui";
 
-export default function Error({ reset }: { error: Error; reset: () => void }) {
+export default function ErrorPage({ reset }: { error: Error; reset: () => void }) {
+  const t = useT();
   return (
-    <main className="mx-auto max-w-md p-6 text-center">
-      <p className="text-4xl">😕</p>
-      <h1 className="mt-2 text-xl font-bold">कुछ गड़बड़ हो गई</h1>
-      <div className="mt-4 grid gap-3">
-        <button className="btn-primary" onClick={reset}>
-          दोबारा कोशिश करें
-        </button>
-        <Link href="/?demo=1" className="btn-outline">
-          DEMO MODE
-        </Link>
-        <Link href="/" className="btn text-brand">
-          होम
-        </Link>
-      </div>
+    <main className="mx-auto grid max-w-md gap-4 p-6">
+      <h1 className="text-3xl font-bold">{t("यह स्क्रीन नहीं खुली", "This screen did not open")}</h1>
+      <p>{t("आपके रिकॉर्ड फ़ोन में सुरक्षित हैं।", "Your records are safe on this phone.")}</p>
+      <button className="btn-primary" onClick={reset}>{t("फिर कोशिश करें", "Try again")}</button>
+      <a href="/" className="btn-outline">{t("शुरुआत पर जाएँ", "Go to the start")}</a>
     </main>
   );
 }

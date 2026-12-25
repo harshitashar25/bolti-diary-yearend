@@ -1,49 +1,73 @@
-@import "@fontsource/noto-sans-devanagari/400.css";
-@import "@fontsource/noto-sans-devanagari/600.css";
-@import "@fontsource/noto-sans-devanagari/700.css";
-@import "@fontsource/inter/400.css";
-@import "@fontsource/inter/600.css";
+@import "@fontsource-variable/anek-devanagari";
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --brand: #0b6b57;
-  --amber: #f59e0b;
-  --red: #dc2626;
-}
-
 html,
 body {
-  background: #f6f7f5;
-  color: #111827;
-  font-size: 16px;
+  background: #eef3f0;
+  color: #17231f;
+  font-size: 17px;
   -webkit-tap-highlight-color: transparent;
-  overflow-x: hidden;
+}
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+:focus-visible {
+  outline: 3px solid #17231f;
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 
 @layer components {
   .btn {
-    @apply inline-flex min-h-tap items-center justify-center gap-2 rounded-xl px-4 text-base font-semibold transition active:scale-[0.98] disabled:opacity-50;
+    @apply inline-flex min-h-tap items-center justify-center gap-2 rounded-xl px-4 text-center text-base font-semibold leading-tight transition-colors disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {
-    @apply btn bg-brand text-white;
+    @apply btn bg-brand text-white hover:bg-brand-dark;
   }
   .btn-outline {
-    @apply btn border-2 border-brand bg-white text-brand;
+    @apply btn border border-brand bg-white text-brand hover:bg-brand-light;
   }
   .btn-danger {
-    @apply btn bg-danger text-white;
+    @apply btn bg-danger text-white hover:bg-red-900;
+  }
+  .btn-quiet {
+    @apply btn text-brand hover:bg-brand-light;
   }
   .card {
-    @apply rounded-2xl bg-white p-4 shadow-sm ring-1 ring-black/5;
+    @apply rounded-2xl border border-rule bg-white p-4;
   }
   .chip {
-    @apply inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm font-semibold;
+    @apply inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-sm font-semibold;
+  }
+  .input {
+    @apply min-h-tap w-full rounded-xl border border-ink-soft/50 bg-white px-3 text-lg;
+  }
+  .label {
+    @apply mb-1 block text-sm font-semibold;
+  }
+  /* A page of the paper register: ruled rows and a red margin line. */
+  .register {
+    @apply relative overflow-hidden rounded-2xl border border-rule bg-white;
+  }
+  .register::before {
+    content: "";
+    @apply pointer-events-none absolute inset-y-0 left-10 w-px bg-danger/40;
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 @media print {
   .no-print {
     display: none !important;

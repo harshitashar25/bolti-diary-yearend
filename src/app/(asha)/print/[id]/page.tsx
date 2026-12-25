@@ -1,18 +1,18 @@
 "use client";
 import Link from "next/link";
+import { useParams } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/client/db";
-import { useLiveMode } from "@/lib/client/api";
+import { useUser } from "@/lib/client/session";
 import { schemaFor } from "@/lib/core/schemas";
 import { HBNC_COLUMNS, ANC_COLUMNS } from "@/lib/core/csv";
 import { fmtValue } from "@/components/format";
-import { ASHA } from "@/lib/core/seedData";
 import { DISCLAIMER } from "@/lib/i18n/hi";
 
-export default function PrintPage({ params }: { params: { id: string } }) {
-  const id = decodeURIComponent(params.id);
+export default function PrintPage() {
+  const id = decodeURIComponent(useParams<{ id: string }>().id);
   const visit = useLiveQuery(() => db().visits.get(id), [id]);
-  const live = useLiveMode();
+  const user = useUser();
   if (!visit) return <p className="p-4">…</p>;
   const schema = schemaFor(visit.type);
   const cols = (visit.type === "HBNC" ? HBNC_COLUMNS : ANC_COLUMNS).filter(
@@ -23,19 +23,19 @@ export default function PrintPage({ params }: { params: { id: string } }) {
     return d ? `${d.labelHi} / ${d.labelEn}` : c === "alerts" ? "ख़तरे / Alerts" : c;
   };
   const valueOf = (c: string) => {
-    if (c === "alerts") return visit.hits.map((h) => h.ruleId).join(", ") || "—";
+    if (c === "alerts") return visit.hits.map((h) => h.messageHi).join(", ") || "—";
     const def = schema.fields.find((f) => f.id === c);
-    return fmtValue(visit.fields[c]?.value ?? null, def);
+    return fmtValue(visit.fields[c]?.value, (hi, en) => `${hi} / ${en}`, def);
   };
   return (
     <main className="mx-auto max-w-[210mm] bg-white p-6 text-[13px] print:p-0">
       <style>{`@page{size:A4;margin:12mm}`}</style>
       <div className="no-print mb-4 flex gap-2">
         <button className="btn-primary" onClick={() => window.print()}>
-          🖨 छापें / Save PDF
+          छापें / Print
         </button>
         <Link href={`/review/${id}`} className="btn-outline">
-          ← वापस
+          वापस / Back
         </Link>
       </div>
       <header className="mb-3 border-b-2 border-black pb-2">
@@ -43,11 +43,11 @@ export default function PrintPage({ params }: { params: { id: string } }) {
           {schema.titleHi} रजिस्टर · {schema.titleEn} register
         </h1>
         <p>
-          आशा / ASHA: {ASHA.nameHi} ({ASHA.name}, {ASHA.id}) · गाँव: {ASHA.village} · वार्ड:{" "}
-          {String(visit.fields.ward?.value ?? "—")} · तारीख़: {String(visit.fields.visitDate?.value ?? "")}
+          आशा / ASHA: {user.name} · गाँव / Village: {user.village} · वार्ड / Ward:{" "}
+          {String(visit.fields.ward?.value ?? "—")} · तारीख़ / Date: {String(visit.fields.visitDate?.value ?? "")}
         </p>
         <p className="text-xs">
-          {live === false ? "डेमो: सिर्फ़ नकली (synthetic) डेटा · " : ""}Record {visit.id} · {visit.status}
+          {user.isDemo ? "अभ्यास: काल्पनिक परिवार / Practice: invented family · " : ""}Record {visit.id} · {visit.status}
         </p>
       </header>
       <table className="w-full border-collapse">

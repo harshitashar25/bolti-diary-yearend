@@ -1,58 +1,49 @@
 "use client";
+// Asks at most three questions, out loud, in the ASHA's language. She can speak the answer or tap it.
 import { useEffect, useRef, useState } from "react";
 import type { VisitRow } from "@/lib/client/db";
-import { PHRASES, SWEEP_CHIPS } from "@/lib/i18n/hi";
-import { playPhrase } from "@/lib/audio/play";
+import { PHRASES, QUESTIONS_EN, SWEEP_CHIPS } from "@/lib/i18n/hi";
+import { useT } from "@/lib/i18n/ui";
+import { playPhrase, stopAudio } from "@/lib/audio/play";
 import { startCapture, type CaptureHandle } from "@/lib/audio/capture";
 import { transcribeWav } from "@/lib/client/api";
-import { listenOnce, type ListenHandle } from "@/lib/audio/browserStt";
 import { Waveform } from "./Waveform";
 
-type Phase = "asking" | "listening" | "thinking" | "typing" | "idle";
+type Phase = "asking" | "listening" | "thinking" | "idle";
 
-export function FollowupBubble({
-  visit,
-  demoAnswers,
-  liveMic,
-  paused = false,
-  browserStt = false,
-  allowOverseas,
-  onAnswer,
-  onChip,
-  onChipsDone,
-}: {
+export function FollowupBubble({ visit, voice, paused, onAnswer, onChip, onChipsDone }: {
   visit: VisitRow;
-  demoAnswers: { fieldId: string; answerTranscript: string }[] | null;
-  liveMic: boolean;
+  /** she spoke this visit, so open the microphone after each question */
+  voice: boolean;
   /** a red alert is about to be shown: don't ask or listen yet */
-  paused?: boolean;
-  /** no Sarvam key: listen with the browser's speech recognition */
-  browserStt?: boolean;
-  allowOverseas: boolean;
+  paused: boolean;
   onAnswer: (questionId: string, answer: string) => Promise<void>;
   onChip: (fieldId: string) => Promise<void>;
   onChipsDone: () => Promise<void>;
 }) {
+  const t = useT();
   const q = visit.state.followupQueue[0];
   const [phase, setPhase] = useState<Phase>("idle");
-  const [typed, setTyped] = useState("");
   const [heard, setHeard] = useState("");
   const [num, setNum] = useState("");
+  const [spoken, setSpoken] = useState<string | undefined>();
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
-  const [voiceMode, setVoiceMode] = useState<string>("");
-  const runKey = useRef<string>("");
   const cap = useRef<CaptureHandle | null>(null);
-  const stt = useRef<ListenHandle | null>(null);
   const busy = useRef(false);
+  const turn = useRef(0); // goes up when the question changes; stale audio or mic results are dropped
+
+  const closeMic = () => {
+    cap.current?.cancel();
+    cap.current = null;
+    setAnalyser(null);
+  };
 
   const submit = async (answer: string) => {
     if (!q || busy.current) return;
     busy.current = true;
-    cap.current?.cancel();
-    cap.current = null;
-    stt.current?.abort();
-    stt.current = null;
-    setAnalyser(null);
+    turn.current++;
+    closeMic();
+    stopAudio();
     setHeard(answer);
     setPhase("thinking");
     try {
@@ -60,75 +51,16 @@ export function FollowupBubble({
     } finally {
       busy.current = false;
       setNum("");
-      setTyped("");
+      setPhase("idle");
     }
   };
 
-  useEffect(() => {
-    if (!q || paused) return;
-    const key = `${visit.id}:${visit.followupCount}:${q.questionId}`;
-    if (runKey.current === key) return;
-    runKey.current = key;
-    let cancelled = false;
-    (async () => {
-      setHeard("");
-      setPhase("asking");
-      const mode = await playPhrase(q.questionId);
-      setVoiceMode(mode);
-      if (cancelled) return;
-      if (demoAnswers) {
-        const a = demoAnswers[visit.followupCount]?.answerTranscript;
-        if (!a) return setPhase("idle");
-        setPhase("typing");
-        const t0 = Date.now();
-        const total = Math.min(1500, a.length * 45);
-        for (;;) {
-          if (cancelled) return;
-          const f = Math.min(1, (Date.now() - t0) / total);
-          setTyped(a.slice(0, Math.ceil(a.length * f)));
-          if (f >= 1) break;
-          await new Promise((r) => setTimeout(r, 60));
-        }
-        await new Promise((r) => setTimeout(r, 500));
-        if (!cancelled) await submit(a);
-        return;
-      }
-      if (!liveMic) return setPhase("idle");
-      await listen();
-    })();
-    return () => {
-      cancelled = true;
-      stt.current?.abort();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q?.questionId, visit.followupCount, visit.id, paused]);
-
   const listen = async () => {
-    setTyped("");
+    const mine = turn.current;
     setPhase("listening");
-    if (browserStt) {
-      const h = listenOnce({
-        lang: "hi-IN",
-        silenceMs: 1500,
-        noSpeechMs: 8000,
-        maxMs: 15000,
-        onInterim: setTyped,
-      });
-      stt.current = h;
-      try {
-        const text = await h.result;
-        if (stt.current !== h) return; // answered by tap meanwhile
-        stt.current = null;
-        if (text.trim()) await submit(text);
-        else setPhase("idle");
-      } catch {
-        stt.current = null;
-        setPhase("idle");
-      }
-      return;
-    }
     try {
       const h = await startCapture({ maxSec: 15, onAutoStop: () => void stopAndSend() });
+      if (turn.current !== mine) return h.cancel();
       cap.current = h;
       setAnalyser(h.analyser);
     } catch {
@@ -137,130 +69,101 @@ export function FollowupBubble({
   };
 
   const stopAndSend = async () => {
-    if (stt.current) {
-      stt.current.stop();
-      return;
-    }
     const h = cap.current;
     if (!h) return;
+    const mine = turn.current;
     cap.current = null;
     setAnalyser(null);
+    setHeard("");
     setPhase("thinking");
     try {
       const rec = await h.stop();
-      const t = await transcribeWav(rec.wav, allowOverseas);
-      await submit(t.transcript);
+      const r = await transcribeWav(rec.wav, visit.lang);
+      if (turn.current !== mine) return;
+      if (r.transcript.trim()) await submit(r.transcript);
+      else setPhase("idle");
     } catch {
-      setPhase("idle");
+      if (turn.current === mine) setPhase("idle");
     }
   };
 
-  if (!q && visit.state.chipsNeeded) {
+  const key = q && !paused ? `${visit.id}:${visit.followupCount}:${q.questionId}` : "";
+  useEffect(() => {
+    if (!key) return;
+    const mine = ++turn.current;
+    void (async () => {
+      setSpoken(undefined);
+      setPhase("asking");
+      await playPhrase(q.questionId, visit.lang, (text) => turn.current === mine && setSpoken(text));
+      if (turn.current !== mine) return;
+      if (voice) await listen();
+      else setPhase("idle");
+    })();
+    return () => {
+      turn.current++;
+      closeMic();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  if (!q && visit.state.chipsNeeded)
     return (
-      <section className="card ring-2 ring-warn" aria-live="polite">
-        <p className="font-bold">कौन सा लक्षण? (tap करें)</p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {SWEEP_CHIPS.map((c) => (
-            <button
-              key={c.fieldId}
-              className={`btn ${visit.fields[c.fieldId]?.value === true ? "bg-danger text-white" : "border-2 border-danger text-danger"}`}
-              onClick={() => void onChip(c.fieldId)}
-            >
-              {c.labelHi}
-            </button>
-          ))}
+      <section className="card border-2 border-warn" aria-live="polite">
+        <p className="text-lg font-bold">{t("कौन सा लक्षण है?", "Which sign?")}</p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {SWEEP_CHIPS.map((c) => {
+            const on = visit.fields[c.fieldId]?.value === true;
+            return (
+              <button key={c.fieldId} aria-pressed={on} className={on ? "btn-danger" : "btn border border-danger text-danger"} onClick={() => void onChip(c.fieldId)}>
+                {t(c.labelHi, c.labelEn)}
+              </button>
+            );
+          })}
         </div>
-        <button className="btn-outline mt-3 w-full" onClick={() => void onChipsDone()}>
-          हो गया
-        </button>
+        <button className="btn-primary mt-3 w-full" onClick={() => void onChipsDone()}>{t("हो गया", "Done")}</button>
       </section>
     );
-  }
   if (!q || paused) return null;
 
-  const text = PHRASES[q.questionId] ?? q.questionId;
+  const tap = (label: string, answer: string) => (
+    <button className="btn-outline" onClick={() => void submit(answer)}>{label}</button>
+  );
   return (
-    <section className="card ring-2 ring-brand" aria-live="polite">
-      <div className="flex items-start gap-2">
-        <span className="text-2xl" aria-hidden>
-          🗣
-        </span>
-        <div className="flex-1">
-          <p className="text-xs font-semibold text-gray-500">
-            सवाल {visit.followupCount + 1} / 3{q.reason === "disagreement" ? " · दोबारा तसदीक़" : ""}
-            {voiceMode === "voice-fallback" ? " · voice fallback" : ""}
-          </p>
-          <p className="text-lg font-bold leading-snug">{text}</p>
-        </div>
-        <button
-          className="btn min-w-tap text-xl"
-          aria-label="फिर सुनिए"
-          onClick={() => void playPhrase(q.questionId)}
-        >
-          🔊
-        </button>
-      </div>
+    <section className="card border-2 border-brand" aria-live="polite">
+      <p className="text-sm text-ink-soft">
+        {t(`सवाल ${visit.followupCount + 1}, ज़्यादा से ज़्यादा 3`, `Question ${visit.followupCount + 1} of at most 3`)}
+        {q.reason === "disagreement" && t(" · पक्का करने के लिए", " · to be sure")}
+      </p>
+      <p className="text-xl font-bold leading-snug">{t(PHRASES[q.questionId], QUESTIONS_EN[q.questionId] ?? "")}</p>
+      {spoken && visit.lang !== "hi-IN" && <p className="mt-1 text-lg" lang={visit.lang}>{spoken}</p>}
 
       {phase === "listening" && (
         <div className="mt-3">
-          <p className="mb-2 text-center font-bold text-brand">🎤 बोलिए… सुन रही हूँ</p>
-          <Waveform analyser={analyser} active />
-          {browserStt && typed && (
-            <p className="mt-2 rounded-xl bg-brand-light p-2 font-semibold">🎤 {typed}</p>
-          )}
-          <button className="btn-danger mt-2 w-full" onClick={() => void stopAndSend()}>
-            ■ बोल दिया
-          </button>
+          <Waveform analyser={analyser} />
+          <button className="btn-danger mt-2 w-full" onClick={() => void stopAndSend()}>{t("बोल दिया", "I have answered")}</button>
         </div>
       )}
-      {phase === "typing" && (
-        <p className="mt-3 rounded-xl bg-brand-light p-3 font-semibold">
-          🎤 {typed}
-          <span className="animate-pulse">▍</span>
-        </p>
-      )}
-      {phase === "thinking" && <p className="mt-3 text-gray-600">🎤 “{heard}” … समझ रही हूँ</p>}
-      {phase === "asking" && <p className="mt-3 text-gray-600">🔊 सवाल सुनिए…</p>}
-      {phase === "idle" && liveMic && !demoAnswers && (
-        <button className="btn-primary mt-3 w-full" onClick={() => void listen()}>
-          🎤 जवाब बोलिए
-        </button>
-      )}
+      {phase === "thinking" && <p className="mt-3">{heard ? `“${heard}”` : t("समझ रही हूँ…", "Listening back…")}</p>}
 
-      {!demoAnswers && phase !== "thinking" && (
-        <div className="mt-3">
-          <p className="mb-1 text-xs text-gray-500">या tap करके जवाब दें:</p>
+      {phase !== "thinking" && (
+        <div className="mt-3 grid gap-2">
           {(q.kind === "yesno" || q.kind === "sweep") && (
             <div className="grid grid-cols-2 gap-2">
-              <button className="btn-outline" onClick={() => void submit("haan")}>
-                हाँ
-              </button>
-              <button className="btn-outline" onClick={() => void submit("nahi")}>
-                नहीं
-              </button>
+              {tap(t("हाँ", "Yes"), "haan")}
+              {tap(t("नहीं", "No"), "nahi")}
             </div>
           )}
           {q.kind === "enum" && (
-            <div className="grid gap-2">
-              <button className="btn-outline" onClick={() => void submit("haan theek pee raha")}>
-                ठीक से पी रहा
-              </button>
-              <button className="btn-outline" onClick={() => void submit("kam pee raha")}>
-                कम पी रहा
-              </button>
-              <button className="btn-outline" onClick={() => void submit("nahi pee raha")}>
-                नहीं पी रहा
-              </button>
-            </div>
+            <>
+              {tap(t("ठीक से पी रहा", "Feeding well"), "haan theek pee raha")}
+              {tap(t("कम पी रहा", "Feeding less"), "kam pee raha")}
+              {tap(t("नहीं पी रहा", "Not feeding"), "nahi pee raha")}
+            </>
           )}
           {q.kind === "unit" && (
             <div className="grid grid-cols-2 gap-2">
-              <button className="btn-outline" onClick={() => void submit("fahrenheit")}>
-                फ़ारेनहाइट
-              </button>
-              <button className="btn-outline" onClick={() => void submit("celsius")}>
-                सेल्सियस
-              </button>
+              {tap(t("फ़ारेनहाइट", "Fahrenheit"), "fahrenheit")}
+              {tap(t("सेल्सियस", "Celsius"), "celsius")}
             </div>
           )}
           {(q.kind === "number" || q.kind === "bp") && (
@@ -271,19 +174,14 @@ export function FollowupBubble({
                 if (num.trim()) void submit(q.kind === "bp" ? num.replace(/\s*\/\s*/, " by ") : num);
               }}
             >
-              <input
-                className="min-h-tap flex-1 rounded-xl border-2 border-gray-200 px-3 text-lg"
-                inputMode={q.kind === "bp" ? "text" : "decimal"}
-                placeholder={q.kind === "bp" ? "120/80" : "जैसे 37.5"}
-                value={num}
-                onChange={(e) => setNum(e.target.value)}
-                aria-label="जवाब"
-              />
-              <button className="btn-primary" type="submit">
-                ठीक
-              </button>
+              <input className="input" inputMode={q.kind === "bp" ? "text" : "decimal"} placeholder={q.kind === "bp" ? "120/80" : ""} value={num} onChange={(e) => setNum(e.target.value)} aria-label={t("जवाब", "Answer")} />
+              <button className="btn-primary" type="submit">{t("ठीक", "OK")}</button>
             </form>
           )}
+          <div className="flex gap-2">
+            {phase === "idle" && <button className="btn-primary flex-1" onClick={() => void listen()}>{t("जवाब बोलिए", "Speak the answer")}</button>}
+            <button className="btn-quiet flex-1" onClick={() => void playPhrase(q.questionId, visit.lang)}>{t("फिर सुनिए", "Hear it again")}</button>
+          </div>
         </div>
       )}
     </section>

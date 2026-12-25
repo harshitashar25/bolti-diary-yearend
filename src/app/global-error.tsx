@@ -7,13 +7,8 @@ export default function GlobalError({ reset }: { error: Error; reset: () => void
         <h1>कुछ गड़बड़ हो गई</h1>
         <p>
           <button onClick={reset} style={{ minHeight: 56, padding: "0 20px", fontSize: 18 }}>
-            दोबारा कोशिश करें
+            दोबारा कोशिश करें / Try again
           </button>
-        </p>
-        <p>
-          <a href="/?demo=1" style={{ fontSize: 18 }}>
-            DEMO MODE
-          </a>
         </p>
       </body>
     </html>
