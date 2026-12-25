@@ -1,29 +1,27 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { rateLimit, _resetRateLimit } from "@/lib/server/ratelimit";
-import { firstJsonObject, sanitiseExtraction } from "@/lib/server/providers/llm";
-import { getLlmConfig } from "@/lib/server/env";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { clientIp, rateLimit, _resetRateLimit } from "@/lib/server/ratelimit";
+import { extractFields, extractionSchema, firstJsonObject, sanitiseExtraction } from "@/lib/server/extract";
+import { decide, transcribe } from "@/lib/server/providers/sarvam";
+import { spokenFields } from "@/lib/core/schemas";
 
 describe("ratelimit", () => {
   beforeEach(() => _resetRateLimit());
-  it("41st request in a minute per IP is limited", () => {
-    for (let i = 0; i < 40; i++) expect(rateLimit("t", "1.1.1.1", 1000)).toBeNull();
-    expect(rateLimit("t", "1.1.1.1", 1000)).toBeGreaterThan(0);
-    expect(rateLimit("t", "2.2.2.2", 1000)).toBeNull();
-    expect(rateLimit("t", "1.1.1.1", 62000)).toBeNull();
+  it("limits one caller without touching another, then recovers", () => {
+    for (let i = 0; i < 40; i++) expect(rateLimit("t", "a", 40, 1000)).toBeNull();
+    expect(rateLimit("t", "a", 40, 1000)).toBeGreaterThan(0);
+    expect(rateLimit("t", "b", 40, 1000)).toBeNull();
+    expect(rateLimit("t", "a", 40, 62000)).toBeNull();
   });
-  it("global 120/min", () => {
-    for (let i = 0; i < 120; i++) expect(rateLimit("g", `ip${i % 10}`, 0)).toBeNull();
-    expect(rateLimit("g", "fresh", 0)).not.toBeNull();
+  it("ignores a forged first x-forwarded-for entry", () => {
+    const h = (x: Record<string, string>) => new Request("http://x", { headers: x });
+    expect(clientIp(h({ "x-forwarded-for": "6.6.6.6, 10.0.0.1" }))).toBe("10.0.0.1");
+    expect(clientIp(h({ "x-real-ip": "9.9.9.9", "x-forwarded-for": "6.6.6.6" }))).toBe("9.9.9.9");
   });
 });
 
-describe("llm parsing", () => {
-  const defs = [
-    { id: "weight_kg", labelEn: "Weight", type: "number" },
-    { id: "feeding_status", labelEn: "Feeding", type: "enum", enum: ["feeding_well", "poor", "not_feeding"] },
-    { id: "convulsions", labelEn: "Conv", type: "boolean" },
-  ];
-  it("strips <think> and fences, takes first balanced object", () => {
+describe("model output parsing", () => {
+  const defs = spokenFields("HBNC").filter((d) => ["weight_kg", "feeding_status", "convulsions"].includes(d.id));
+  it("strips <think> and fences, takes the first balanced object", () => {
     const raw =
       '<think>{"x":1}</think>```json\n{"fields":{"weight_kg":{"value":"2.3","confidence":1.4,"evidence":"do point teen kilo"}}}\n``` trailing {}';
     expect(firstJsonObject(raw)).toContain('"fields"');
@@ -31,38 +29,63 @@ describe("llm parsing", () => {
     expect(out.weight_kg).toEqual({ value: 2.3, confidence: 1, evidence: "do point teen kilo" });
     expect(out.convulsions.value).toBeNull();
   });
-  it("drops unknown fields and nulls invalid enums", () => {
+  it("drops unknown fields and invalid values", () => {
     const out = sanitiseExtraction(
-      '{"fields":{"hack":{"value":1},"feeding_status":{"value":"great","confidence":0.9,"evidence":"x"}}}',
+      '{"fields":{"hack":{"value":1},"weight_kg":{"value":""},"feeding_status":{"value":"great","confidence":0.9,"evidence":"x"}}}',
       defs,
     );
     expect(Object.keys(out).sort()).toEqual(["convulsions", "feeding_status", "weight_kg"]);
     expect(out.feeding_status.value).toBeNull();
+    expect(out.weight_kg.value).toBeNull();
   });
   it("throws on no JSON", () => expect(() => sanitiseExtraction("sorry", defs)).toThrow());
+  it("the strict schema requires every spoken field", () => {
+    const all = spokenFields("ANC");
+    expect(extractionSchema(all).properties.fields.required).toEqual(all.map((d) => d.id));
+  });
 });
 
-describe("env", () => {
-  it("LLM config resolution", () => {
-    const saved = { ...process.env };
-    delete process.env.LLM_API_KEY;
-    delete process.env.LLM_BASE_URL;
+describe("Sarvam client (fetch stubbed)", () => {
+  const f = vi.fn();
+  beforeEach(() => {
+    process.env.SARVAM_API_KEY = "test-key";
+    vi.stubGlobal("fetch", f.mockReset());
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
     delete process.env.SARVAM_API_KEY;
-    expect(getLlmConfig()).toBeNull();
-    process.env.SARVAM_API_KEY = "x";
-    expect(getLlmConfig()).toMatchObject({
-      baseUrl: "https://api.sarvam.ai/v1",
-      model: "sarvam-105b",
-      authHeader: "api-subscription-key",
-    });
-    process.env.LLM_API_KEY = "k";
-    process.env.LLM_BASE_URL = "https://example.invalid/v1/";
-    process.env.LLM_MODEL = "m";
-    expect(getLlmConfig()).toMatchObject({
-      baseUrl: "https://example.invalid/v1",
-      model: "m",
-      authHeader: "authorization",
-    });
-    process.env = saved;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+
+  it("Saaras: translates Tamil, romanises Hindi, sends family names as keyterms", async () => {
+    f.mockImplementation(async () => json({ transcript: "ok" }));
+    await transcribe(new Blob(["x"]), "ta-IN", ["Sunita Kumari", "Sunita Kumari", " "]);
+    const fd = f.mock.calls[0][1].body as FormData;
+    expect([fd.get("mode"), fd.get("language_code"), fd.get("keyterms")]).toEqual(["translate", "ta-IN", '["Sunita Kumari"]']);
+    await transcribe(new Blob(["x"]), "hi-IN", []);
+    expect((f.mock.calls[1][1].body as FormData).get("mode")).toBe("translit");
+  });
+  it("105B: reasoning is off and the schema is strict", async () => {
+    f.mockResolvedValue(
+      json({ choices: [{ message: { content: '{"fields":{"weight_kg":{"value":3,"confidence":0.9,"evidence":"3 kilo"}}}' } }] }),
+    );
+    const out = await extractFields("wajan 3 kilo hai theek hai", "HBNC");
+    expect(out.weight_kg.value).toBe(3);
+    const body = JSON.parse(f.mock.calls[0][1].body);
+    expect(body.reasoning_effort).toBeNull();
+    expect(body.response_format.json_schema.strict).toBe(true);
+  });
+  it("Prism: returns probabilities and drops anything malformed", async () => {
+    f.mockResolvedValue(json({ answers: { a: { noul: 0.93 }, b: { noul: "x" } } }));
+    expect(await decide("s", { a: "?", b: "?", c: "?" })).toEqual({ a: 0.93 });
+  });
+  it("retries a 429 once, and never retries a rejected key", async () => {
+    f.mockResolvedValueOnce(json({}, 429)).mockResolvedValueOnce(json({ answers: { a: { noul: 1 } } }));
+    expect(await decide("s", { a: "?" })).toEqual({ a: 1 });
+    f.mockReset().mockImplementation(async () => json({}, 403));
+    await expect(decide("s", { a: "?" })).rejects.toMatchObject({ code: "upstream_error" });
+    expect(f).toHaveBeenCalledTimes(1);
   });
 });

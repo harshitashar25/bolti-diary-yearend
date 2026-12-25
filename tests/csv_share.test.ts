@@ -24,7 +24,7 @@ describe("share", () => {
     });
     expect(l.startsWith("https://wa.me/919000000000?text=")).toBe(true);
     const text = decodeURIComponent(l.split("text=")[1]);
-    expect(text).toBe("ख़तरा: सुनीता कुमारी (वार्ड 3), 7 दिन। तापमान। कृपया देखें। (Bolti Diary demo)");
+    expect(text).toBe("ख़तरा: सुनीता कुमारी (वार्ड 3), 7 दिन। तापमान। कृपया देखें।");
     expect(l).not.toContain(" ");
   });
   it("tel link", () => expect(telLink("90000 00000")).toBe("tel:9000000000"));

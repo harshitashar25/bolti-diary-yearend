@@ -4,14 +4,14 @@ import path from "node:path";
 import { runTranscript, applyFollowupAnswer, type VisitState } from "@/lib/core/pipeline";
 import { buildSeed } from "@/lib/core/seedData";
 import { qualityGate } from "@/lib/audio/quality";
-import type { DemoClip } from "@/lib/core/demoClip";
-import { DEMO_CLIP_IDS } from "@/lib/core/demoClip";
+import type { DemoClip } from "./fixtures/demoClip";
+import { DEMO_CLIP_IDS } from "./fixtures/demoClip";
 
 const today = "2026-11-30";
 const seed = buildSeed(today);
 
 function load(id: string): DemoClip {
-  return JSON.parse(fs.readFileSync(path.join(__dirname, "../public/demo", `${id}.json`), "utf8"));
+  return JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/clips", `${id}.json`), "utf8"));
 }
 
 /** Same steps the client demo runner takes. */

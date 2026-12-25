@@ -47,3 +47,26 @@ describe("audio (pure parts)", () => {
     expect(m.clipRatio).toBe(0);
   });
 });
+
+describe("speech that starts at once", () => {
+  const talk = (sec: number) => Array.from({ length: sec * 20 }, (_, i) => (i % 9 === 8 ? 0.004 : 0.2));
+  it("still counts as speech and still stops by itself", () => {
+    const v = new VadTracker();
+    for (const r of talk(4)) expect(v.push(r)).toBe("continue");
+    let n = 0;
+    while (v.push(0.004) !== "stop") n++;
+    expect(n).toBeLessThan(45);
+    expect(v.speechFrames).toBeGreaterThan(60);
+  });
+  it("gives up on a dead microphone after 12 seconds", () => {
+    const v = new VadTracker();
+    let n = 1;
+    while (v.push(0) !== "stop") n++;
+    expect(n).toBe(240);
+  });
+  it("steady background noise is not speech", () => {
+    const v = new VadTracker();
+    for (let i = 0; i < 200; i++) v.push(0.05 + (i % 5) * 0.002);
+    expect(v.speechFrames).toBe(0);
+  });
+});

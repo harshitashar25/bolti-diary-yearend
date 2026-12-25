@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { checkEvidence } from "@/lib/core/evidence";
 import { normaliseTranscript } from "@/lib/core/normalise";
-import clipA from "../public/demo/clipA.json";
-import clipB from "../public/demo/clipB.json";
+import clipA from "./fixtures/clips/clipA.json";
+import clipB from "./fixtures/clips/clipB.json";
 
 const A = clipA.transcriptRaw;
 const run = (

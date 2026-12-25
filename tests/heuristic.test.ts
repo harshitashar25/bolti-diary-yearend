@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { heuristicExtract } from "@/lib/core/heuristic";
 import { crossCheck } from "@/lib/core/crosscheck";
 import { canon } from "@/lib/core/evidence";
-import clipA from "../public/demo/clipA.json";
-import clipB from "../public/demo/clipB.json";
+import clipA from "./fixtures/clips/clipA.json";
+import clipB from "./fixtures/clips/clipB.json";
 
 describe("heuristic", () => {
   it("'saans tez nahi hai' → false, 'saans tez hai' → true", () => {
@@ -59,7 +59,7 @@ describe("crosscheck", () => {
     const frozen = JSON.stringify(llm);
     const h = heuristicExtract("baby ko jhatke aaye the", "HBNC");
     const d = crossCheck(llm, h);
-    expect(d).toEqual([{ fieldId: "convulsions", heuristicValue: true, llmValue: null, evidence: "jhatke" }]);
+    expect(d).toEqual([{ fieldId: "convulsions", heuristicValue: true, llmValue: null, evidence: "jhatke", source: "rules" }]);
     expect(JSON.stringify(llm)).toBe(frozen);
   });
   it("agreement → none", () => {
