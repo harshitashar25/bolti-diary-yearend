@@ -24,6 +24,7 @@ describe("database connection", () => {
   it("retries a waking database, not a wrong password", () => {
     expect(isWaking({ code: "ECONNREFUSED" })).toBe(true);
     expect(isWaking({ code: "57P03" })).toBe(true);
+    expect(isWaking(Object.assign(new AggregateError([]), { code: "ETIMEDOUT" }))).toBe(true); // seen on Railway
     expect(isWaking({ code: "28P01", message: "password authentication failed" })).toBe(false);
   });
 });

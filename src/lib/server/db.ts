@@ -10,10 +10,15 @@ export interface Db extends Q {
   close(): Promise<void>;
 }
 
-/** Refused, reset, not resolvable yet, or Postgres saying "the database system is starting up" (57P03). */
+const WAKING = new Set([
+  ...["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN", "EPIPE"],
+  ...["57P01", "57P03"],
+]);
+
+/** The server could not be reached yet, or Postgres is stopping (57P01, 57P03) or starting up (57P03). */
 export function isWaking(e: unknown): boolean {
   const { code, message } = e as { code?: string; message?: string };
-  return ["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "57P03"].includes(code ?? "") || /timeout|terminated/i.test(message ?? "");
+  return WAKING.has(code ?? "") || /timeout|terminated/i.test(message ?? "");
 }
 
 async function connectPg(url: string): Promise<Db> {
