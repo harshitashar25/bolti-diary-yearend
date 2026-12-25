@@ -1,57 +1,21 @@
-import { NextResponse } from "next/server";
-import { z } from "zod";
-import { getLlmConfig } from "@/lib/server/env";
-import { apiError, logRequest, UpstreamError } from "@/lib/server/errors";
-import { guard } from "@/lib/server/guard";
-import { extractWithLlm } from "@/lib/server/providers/llm";
-
-export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const ROUTE = "extract";
+import { z } from "zod";
+import { route } from "@/lib/server/route";
+import { meter } from "@/lib/server/usage";
+import { extractFields, secondCheck } from "@/lib/server/extract";
 
-const Body = z.object({
-  transcript: z.string().min(1).max(4000),
-  visitType: z.enum(["HBNC", "ANC"]),
-  fields: z
-    .array(
-      z.object({
-        id: z.string().max(64),
-        labelEn: z.string().max(120),
-        type: z.enum(["number", "enum", "boolean", "string"]),
-        unit: z.string().max(20).optional(),
-        enum: z.array(z.string().max(40)).max(10).optional(),
-      }),
-    )
-    .min(1)
-    .max(40),
+const Body = z.object({ transcript: z.string().trim().min(1).max(4000), visitType: z.enum(["HBNC", "ANC"]) });
+
+/** 105B fills the register; Prism answers the danger questions on its own, without seeing 105B's answers. */
+export const POST = route("extract", { roles: ["asha"], perMin: 20, body: Body }, async ({ db, user, body }) => {
+  await meter(db, user.orgId, 2);
+  const [fields, check] = await Promise.allSettled([
+    extractFields(body.transcript, body.visitType),
+    secondCheck(body.transcript, body.visitType),
+  ]);
+  if (fields.status === "rejected" && check.status === "rejected") throw fields.reason;
+  return {
+    fields: fields.status === "fulfilled" ? fields.value : null,
+    secondCheck: check.status === "fulfilled" ? check.value : null,
+  };
 });
-
-export async function POST(req: Request) {
-  const t0 = Date.now();
-  const limited = guard(ROUTE, req);
-  if (limited) return limited;
-  const cfg = getLlmConfig();
-  if (!cfg) {
-    logRequest(ROUTE, 503, t0);
-    return apiError("key_not_set", 503);
-  }
-  let body: z.infer<typeof Body>;
-  try {
-    body = Body.parse(await req.json());
-  } catch {
-    return apiError("bad_request", 400);
-  }
-  try {
-    const fields = await extractWithLlm(cfg, body.transcript, body.fields);
-    logRequest(ROUTE, 200, t0, cfg.provider);
-    return NextResponse.json({ fields, provider: cfg.provider === "sarvam" ? "sarvam-105b" : cfg.model });
-  } catch (e) {
-    const code = e instanceof UpstreamError ? e.code : "upstream_error";
-    const status = code === "timeout" ? 504 : 502;
-    logRequest(ROUTE, status, t0, cfg.provider);
-    return apiError(
-      code === "timeout" ? "timeout" : code === "invalid_output" ? "invalid_output" : "upstream_error",
-      status,
-    );
-  }
-}
