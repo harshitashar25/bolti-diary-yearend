@@ -1,14 +1,13 @@
-// Offline eval. Default: heuristic extractor. EVAL_LLM=1: the /api/extract logic (needs LLM or SARVAM key).
+// Default: the rule-based reader, offline. EVAL_LLM=1: Sarvam 105B + Prism, the same code as /api/extract (paid calls).
 import fs from "node:fs";
 import path from "node:path";
 import { runTranscript } from "../src/lib/core/pipeline";
 import { buildSeed } from "../src/lib/core/seedData";
 import { detectVisitType } from "../src/lib/core/visitType";
 import { normaliseTranscript } from "../src/lib/core/normalise";
-import { spokenFields } from "../src/lib/core/schemas";
 import type { ExtractedFields, VisitType } from "../src/lib/core/types";
-import { getLlmConfig } from "../src/lib/server/env";
-import { extractWithLlm } from "../src/lib/server/providers/llm";
+import { getEnv } from "../src/lib/server/env";
+import { extractFields, secondCheck } from "../src/lib/server/extract";
 
 interface Case {
   id: string;
@@ -28,10 +27,9 @@ const cases: Case[] = fs
   .map((l) => JSON.parse(l));
 
 async function runMode(mode: "heuristic" | "llm") {
-  const cfg = getLlmConfig();
-  if (mode === "llm" && !cfg) {
+  if (mode === "llm" && !getEnv().sarvamKey) {
     console.log(
-      "EVAL_LLM=1 but no LLM key set (LLM_API_KEY+LLM_BASE_URL or SARVAM_API_KEY). Skipping LLM row.",
+      "EVAL_LLM=1 but SARVAM_API_KEY is not set. Skipping that row.",
     );
     return null;
   }
@@ -45,10 +43,11 @@ async function runMode(mode: "heuristic" | "llm") {
   const failing: string[] = [];
   for (const c of cases) {
     let extraction: ExtractedFields | null = null;
+    let prism: Record<string, number> | null = null;
     if (mode === "llm") {
       const t = c.visitType ?? detectVisitType(normaliseTranscript(c.transcript)) ?? "HBNC";
       try {
-        extraction = (await extractWithLlm(cfg!, c.transcript, spokenFields(t))) as ExtractedFields;
+        [extraction, prism] = await Promise.all([extractFields(c.transcript, t), secondCheck(c.transcript, t)]);
       } catch {
         extraction = null;
       }
@@ -59,6 +58,7 @@ async function runMode(mode: "heuristic" | "llm") {
       visitType: c.visitType,
       beneficiaryId: c.beneficiaryId,
       extraction,
+      secondCheck: prism,
       extractor: extraction ? "llm-result" : "heuristic",
     });
     let caseOk = true;

@@ -1,7 +1,7 @@
 // Keyless rule-based extractor. Also used by the cross-check and the eval.
 // Evidence is always a verbatim substring of the text it ran on.
 import type { ExtractedFields, FieldValue, VisitType } from "./types";
-import { tokenizeWithOffsets, isNeg, type Tok } from "./tokens";
+import { tokenizeWithOffsets, isNeg, NEG_BEFORE, type Tok } from "./tokens";
 import { parseRunAt, romaniseDevanagari, parseBP } from "./numbers";
 import { spokenFields } from "./schemas";
 
@@ -73,6 +73,8 @@ const HBNC_SIGNS: SignSpec[] = [
         ["tez", "tej"],
         ["saans", "sans", "saas"],
       ],
+      [["breath*"], ["fast", "rapid*", "quick*"]],
+      [["fast", "rapid*", "quick*"], ["breath*"]],
     ],
     maxGap: 1,
   },
@@ -84,18 +86,19 @@ const HBNC_SIGNS: SignSpec[] = [
         ["dhans*", "dhas*", "andar"],
       ],
       [["pasli", "pasliyan", "pasliya"], ["chal*"]],
+      [["chest"], ["indraw*", "sink*", "sunk*", "pull*", "caving"]],
     ],
     maxGap: 3,
   },
-  { id: "convulsions", patterns: [[["jhatke", "jhatka", "daure", "daura", "fits"]]], maxGap: 0 },
+  { id: "convulsions", patterns: [[["jhatke", "jhatka", "daure", "daura", "fits", "convuls*", "seizure*"]]], maxGap: 0 },
   {
     id: "lethargy_or_limp",
-    patterns: [[["sust", "susti", "dheela", "dhila", "dheeli", "dhili", "behosh"]]],
+    patterns: [[["sust", "susti", "dheela", "dhila", "dheeli", "dhili", "behosh", "letharg*", "limp", "drowsy", "sluggish", "unresponsive"]]],
     maxGap: 0,
   },
   {
     id: "yellow_palms_soles",
-    patterns: [[["peela", "peeli", "peele", "pila", "pili", "peelapan", "pilapan", "piliya", "peeliya"]]],
+    patterns: [[["peela", "peeli", "peele", "pila", "pili", "peelapan", "pilapan", "piliya", "peeliya", "yellow*", "jaundice*"]]],
     maxGap: 0,
   },
   {
@@ -109,10 +112,12 @@ const HBNC_SIGNS: SignSpec[] = [
         ["mavaad", "mawad", "mavad", "pus", "laal", "lal", "laali", "lali"],
         ["naabhi", "nabhi"],
       ],
+      [["navel", "umbilic*", "cord"], ["pus", "red*", "infect*", "discharge"]],
+      [["pus", "red*", "infect*", "discharge"], ["navel", "umbilic*", "cord"]],
     ],
     maxGap: 3,
   },
-  { id: "body_warm_to_touch", patterns: [[["garam", "garm", "garmi"]]], maxGap: 0 },
+  { id: "body_warm_to_touch", patterns: [[["garam", "garm", "garmi", "warm", "hot"]]], maxGap: 0 },
   {
     id: "breastfed_exclusively",
     patterns: [
@@ -150,13 +155,13 @@ const ANC_SIGNS: SignSpec[] = [
   },
   {
     id: "blurred_vision",
-    patterns: [[["dhundhla", "dhundla", "dhundhala", "dhundala", "blur", "blurred"]]],
+    patterns: [[["dhundhla", "dhundla", "dhundhala", "dhundala", "blur", "blurr*"]]],
     maxGap: 0,
   },
-  { id: "vaginal_bleeding", patterns: [[["khoon", "khun", "bleeding", "khoon*"]]], maxGap: 0 },
+  { id: "vaginal_bleeding", patterns: [[["khoon", "khun", "bleed*", "khoon*"]]], maxGap: 0 },
   {
     id: "swelling_face_hands",
-    patterns: [[["sujan", "soojan", "sujaan", "swelling", "sooj*", "suj*"]]],
+    patterns: [[["sujan", "soojan", "sujaan", "swelling", "swollen", "sooj*", "suj*"]]],
     maxGap: 0,
   },
   {
@@ -187,6 +192,15 @@ function negationAfter(src: string, toks: Tok[], m: SpanMatch): number {
   return -1;
 }
 
+/** English only: "no fits", "is not breathing fast". Stops at a clause break. Returns the token index or -1. */
+function negationBefore(src: string, toks: Tok[], m: SpanMatch): number {
+  for (let k = m.start - 1; k >= Math.max(0, m.start - 3); k--) {
+    if (CLAUSE_BREAK.test(src.slice(toks[k].end, toks[k + 1].start))) return -1;
+    if (NEG_BEFORE.has(toks[k].text)) return k;
+  }
+  return -1;
+}
+
 function put(out: ExtractedFields, id: string, value: FieldValue, evidence: string) {
   out[id] = { value, confidence: HEURISTIC_CONFIDENCE, evidence };
 }
@@ -196,9 +210,10 @@ function extractSigns(src: string, toks: Tok[], specs: SignSpec[], out: Extracte
     let result: { value: boolean; evidence: string } | null = null;
     for (const pat of spec.patterns) {
       for (const m of findPattern(toks, pat, spec.maxGap)) {
-        const negAt = negationAfter(src, toks, m);
+        const before = negationBefore(src, toks, m);
+        const negAt = before >= 0 ? before : negationAfter(src, toks, m);
         const endTok = negAt >= m.end ? negAt + 1 : m.end;
-        const evidence = src.slice(toks[m.start].start, toks[endTok - 1].end);
+        const evidence = src.slice(toks[Math.min(m.start, before < 0 ? m.start : before)].start, toks[endTok - 1].end);
         const value = negAt < 0;
         // Safety: any non-negated mention wins over a negated one.
         if (!result || (value && !result.value)) result = { value, evidence };
@@ -252,7 +267,7 @@ function extractNumbers(src: string, toks: Tok[], type: VisitType, out: Extracte
     if (type === "HBNC") {
       if (KG.includes(next) && !out.weight_kg)
         put(out, "weight_kg", r.value, evidenceOf(src, toks, r.start, r.end + 1));
-      else if (next === "din" && !out.baby_age_days_spoken)
+      else if (["din", "days", "day"].includes(next) && !out.baby_age_days_spoken)
         put(out, "baby_age_days_spoken", r.value, evidenceOf(src, toks, r.start, r.end + 1));
       if (!out.temperature_c && ((r.value >= 34 && r.value <= 42) || (r.value >= 93 && r.value <= 108))) {
         let cue = -1;
@@ -297,7 +312,7 @@ function extractBP(src: string, toks: Tok[], out: ExtractedFields) {
       put(out, "bp_diastolic", Number(m[2]), ev);
       return;
     }
-    if (!["by", "/", "bai", "upon", "over"].includes(texts[k]) || k === 0) continue;
+    if (!["by", "/", "bai", "upon", "over", "bata", "batta"].includes(texts[k]) || k === 0) continue;
     for (let st = Math.max(0, k - 6); st < k; st++) {
       const left = parseRunAt(texts, st);
       if (!left || left.end !== k) continue;
@@ -332,6 +347,10 @@ function extractFeeding(src: string, out: ExtractedFields) {
       /\b(doodh|dudh)\s+((theek|thik|achhe|acche|achchhe|achche)(\s+se)?\s+)?(pee|pi)\s+(raha|rahi|rahe)\b/,
       "feeding_well",
     ],
+    [/\b(not|isn't|refus\w+)\s+(to\s+)?(feeding|feed|drinking|drink|taking|milk)(\s+(any\s+)?milk)?(?!\s+(well|properly|enough))\b/, "not_feeding"],
+    [/\b(not|isn't)\s+(feeding|drinking)(\s+milk)?\s+(well|properly|enough)\b/, "poor"],
+    [/\b(feeding|drinking)(\s+milk)?\s+(less|little|poorly)\b|\bless\s+milk\b/, "poor"],
+    [/\b(feeding|drinking)(\s+milk)?\s+(well|properly|normally)\b/, "feeding_well"],
   ];
   for (const [re, val] of tests) {
     const m = re.exec(low);

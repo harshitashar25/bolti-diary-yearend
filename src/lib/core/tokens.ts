@@ -46,7 +46,13 @@ export function tokenizeWithOffsets(s: string): Tok[] {
 }
 
 // The romanised filler "na" ("theek hai na") is deliberately NOT a negation.
-export const NEG = new Set(["nahi", "nahin", "nhi", "nai", "no", "not", "नहीं", "नही", "ना-हीं"]);
+export const NEG = new Set([
+  ...["nahi", "nahin", "nhi", "nai", "no", "not", "नहीं", "नही", "ना-हीं"],
+  // English, for notes Saaras translated. "isn't" tokenises to "isn" + "t".
+  ...["without", "never", "none", "isn", "doesn", "didn", "hasn", "wasn", "aren", "don"],
+]);
+/** English puts the negation before the sign ("no fits"); Hindi puts it after ("jhatke nahi"). */
+export const NEG_BEFORE = new Set(["no", "not", "without", "never", "isn", "doesn", "didn", "hasn", "wasn", "aren", "don"]);
 
 export function hasNeg(tokens: string[]): boolean {
   return tokens.some((t) => NEG.has(t));

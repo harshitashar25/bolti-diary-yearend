@@ -79,7 +79,7 @@ export function buildFollowupQueue(
   return q.slice(0, Math.max(0, MAX_FOLLOWUPS - followupCount));
 }
 
-const YES = new Set(["haan", "ha", "haa", "han", "haanji", "hanji", "ji", "yes", "hai", "hain", "हाँ", "हां"]);
+const YES = new Set(["haan", "ha", "haa", "han", "haanji", "hanji", "ji", "yes", "yeah", "hai", "hain", "हाँ", "हां"]);
 
 /** true / false / null from a short yes-no answer. Negation wins. */
 export function parseYesNo(answer: string): boolean | null {
@@ -106,7 +106,9 @@ export function parseNumberAnswer(answer: string, fieldId: string): number | nul
 
 export function parseFeedingAnswer(answer: string): string | null {
   const t = tokenize(romaniseDevanagari(answer));
-  if (t.includes("kam") || t.includes("thoda")) return "poor";
+  if (t.some((x) => ["kam", "thoda", "less", "little", "poorly"].includes(x))) return "poor";
+  const well = t.some((x) => ["well", "properly", "normally", "good"].includes(x));
+  if (well) return hasNeg(t) ? "poor" : "feeding_well";
   if (hasNeg(t)) return "not_feeding";
   if (
     parseYesNo(answer) === true ||

@@ -82,7 +82,7 @@ export function checkEvidence(
     }
     if (id === "feeding_status") {
       const neg = hasNeg(toks);
-      const stanNahi = canon(ev).includes("stan nahi");
+      const stanNahi = /stan nahi|refus/.test(canon(ev));
       if ((f.value === "not_feeding" && !(neg || stanNahi)) || (f.value === "feeding_well" && neg)) {
         out[id] = { ...NULLED };
         flags.push(`polarity_mismatch:${id}`);

@@ -155,7 +155,7 @@ EN_UNITS.forEach((w, n) => ENGLISH.set(w, n));
 EN_TEENS.forEach((w, n) => ENGLISH.set(w, n + 10));
 for (const [w, n] of Object.entries(EN_TENS)) ENGLISH.set(w, n);
 
-// Devanagari digits and the word map (used for the Whisper fallback, which writes Devanagari).
+// Devanagari digits and the word map (for typed notes and speech output that arrives in Devanagari).
 const DEV_DIGITS = "०१२३४५६७८९";
 const DEV_NUM: string[][] = [
   ["शून्य"],
@@ -253,7 +253,7 @@ const DEV_NUM: string[][] = [
   ["बानवे"],
   ["तिरानवे"],
   ["चौरानवे"],
-  ["पचानवे"],
+  ["पचानवे", "पंचानवे", "पंचानबे", "पिचानवे", "पचानबे"],
   ["छियानवे"],
   ["सत्तानवे"],
   ["अट्ठानवे"],
@@ -318,6 +318,7 @@ export const DEVANAGARI_WORDS: Record<string, string> = (() => {
     गर्भवती: "garbhvati",
     बीपी: "bp",
     बाय: "by",
+    बटा: "bata",
     सिर: "sir",
     दर्द: "dard",
     धुंधला: "dhundhla",
@@ -570,7 +571,7 @@ export function numbersIn(s: string): number[] {
   return out;
 }
 
-const BY = new Set(["by", "bai", "baay", "upon", "over", "/"]);
+const BY = new Set(["by", "bai", "baay", "bata", "batta", "upon", "over", "/"]);
 
 /** "X by Y", "X/Y", "one forty by ninety" → [sys, dia]. */
 export function parseBP(s: string): [number, number] | null {
@@ -590,7 +591,8 @@ export function parseBP(s: string): [number, number] | null {
       }
     }
     const right = parseRunAt(t, k + 1);
-    if (left && right) return [left.value, right.value];
+    // "bata do" means "tell me", and "do" is also 2: a real reading is never that low.
+    if (left && right && right.value >= 20) return [left.value, right.value];
   }
   return null;
 }

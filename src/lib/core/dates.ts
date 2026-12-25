@@ -30,3 +30,8 @@ export function localTime(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+
+/** Today in India, whatever timezone the server runs in. */
+export function istToday(now = Date.now()): string {
+  return fromUtcMs(now + 5.5 * 3_600_000);
+}

@@ -108,3 +108,18 @@ export function evaluateRules(
 
 export const redHits = (h: RuleHit[]) => h.filter((x) => x.severity === "red");
 export const amberHits = (h: RuleHit[]) => h.filter((x) => x.severity === "amber");
+
+/** The register columns that fired rules look at, so the screen can mark them. */
+export function hitFields(hits: RuleHit[], fields: RecordFields): Set<string> {
+  const out = new Set<string>();
+  const walk = (c: RuleCondition) => {
+    if ("any" in c) c.any.forEach(walk);
+    else if ("all" in c) c.all.forEach(walk);
+    else if (fields[c.field]?.value != null && fields[c.field].value !== false) out.add(c.field);
+  };
+  for (const h of hits) {
+    const r = RULES.find((x) => x.id === h.ruleId);
+    if (r) walk(r.condition);
+  }
+  return out;
+}

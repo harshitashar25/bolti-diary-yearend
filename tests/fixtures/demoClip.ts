@@ -1,5 +1,5 @@
-import type { ExtractedFields } from "./types";
-import type { AudioMetrics } from "../audio/quality";
+import type { ExtractedFields } from "@/lib/core/types";
+import type { AudioMetrics } from "@/lib/audio/quality";
 
 export interface DemoClip {
   id: string;

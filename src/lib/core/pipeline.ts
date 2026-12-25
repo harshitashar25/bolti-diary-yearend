@@ -1,4 +1,4 @@
-// Pure orchestration shared by live mode, Demo Mode and the eval.
+// Pure orchestration shared by the app, the tests and the eval.
 // normalise → resolve → visitType → extraction → evidence → crosscheck → derive → validate → followups → rules → readback
 import type {
   Asha,
@@ -19,7 +19,7 @@ import { resolveBeneficiary } from "./resolve";
 import { detectVisitType } from "./visitType";
 import { heuristicExtract } from "./heuristic";
 import { checkEvidence } from "./evidence";
-import { crossCheck } from "./crosscheck";
+import { crossCheck, prismCheck } from "./crosscheck";
 import { deriveFields } from "./derive";
 import { validateRecord } from "./validate";
 import { buildFollowupQueue, parseAnswer, QUESTIONS } from "./followups";
@@ -44,6 +44,8 @@ export interface PipelineCtx {
   recordId?: string;
   sttProvider?: string;
   acked?: string[];
+  /** Sarvam Prism: probability that each danger sign was reported */
+  secondCheck?: Record<string, number> | null;
 }
 
 export interface VisitState {
@@ -65,6 +67,7 @@ export interface VisitState {
   readbackText: string;
   editLog: EditLogEntry[];
   acked: string[];
+  secondCheck: Record<string, number> | null;
   meta: {
     today: string;
     nowTime: string;
@@ -120,6 +123,10 @@ export function runTranscript(transcriptRaw: string, ctx: PipelineCtx): VisitSta
     }
     disagreements = disagreements.filter((d) => !rulesFilled.has(d.fieldId));
   }
+  if (ctx.secondCheck) {
+    const known = new Set(disagreements.map((d) => d.fieldId));
+    disagreements.push(...prismCheck(ev.fields, ctx.secondCheck).filter((d) => !known.has(d.fieldId)));
+  }
 
   const meta = {
     today: ctx.today,
@@ -159,6 +166,7 @@ export function runTranscript(transcriptRaw: string, ctx: PipelineCtx): VisitSta
     readbackText: "",
     editLog: [],
     acked: ctx.acked ?? [],
+    secondCheck: ctx.secondCheck ?? null,
     meta,
   };
   return finalize(state);

@@ -15,6 +15,7 @@ const HBNC_KW = [
   "bukhaar",
   "saans",
   "jhatke",
+  ...["newborn", "milk", "feeding", "breathing", "navel", "convulsions"],
 ];
 const ANC_KW = [
   "garbh",
@@ -29,6 +30,7 @@ const ANC_KW = [
   "khoon",
   "halchal",
   "iron",
+  ...["pregnancy", "months", "headache", "bleeding", "swelling", "blood pressure"],
 ];
 
 function score(tokens: string[], kws: string[]): number {

@@ -21,6 +21,13 @@ export function nextHbncDue(dob: string, age: number): string | null {
   return next === undefined ? null : addDays(dob, next);
 }
 
+/** First visit a newly added newborn needs: the next scheduled day, or null when the schedule is over. */
+export function firstDue(dob: string, today: string): string | null {
+  const age = ageDays(dob, today);
+  const day = HBNC_SCHEDULE.find((d) => d >= age);
+  return day === undefined ? null : addDays(dob, day);
+}
+
 export function weeksRange(months: number): [number, number] {
   return [Math.round(months * 4.3 - 2), Math.round(months * 4.3 + 1)];
 }

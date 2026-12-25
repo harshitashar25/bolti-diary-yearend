@@ -1,9 +1,8 @@
-// Synthetic seed, computed relative to "today". Pure: the client writes it to Dexie.
+// Invented families for a practice team and for tests, computed relative to "today".
 import type { Asha, Beneficiary, Household, VisitType } from "./types";
 import { addDays } from "./dates";
 
 export const ASHA: Asha = { id: "ASHA-RMP-014", name: "Sunita Devi", nameHi: "सुनीता देवी", village: "Rampur" };
-export const ANM = { name: "Kavita Singh", nameHi: "कविता सिंह", phone: "9000000000", label: "ANM (demo)" };
 
 export interface DueItem {
   id: string;
@@ -32,7 +31,6 @@ export function buildSeed(today: string): Seed {
       headNameHi: "रमेश कुमार",
       ward: 3,
       village: "Rampur",
-      phone: "9000000101",
       members: [
         {
           id: "m-0101",

@@ -120,6 +120,8 @@ export interface Disagreement {
   heuristicValue: FieldValue;
   llmValue: FieldValue;
   evidence: string | null;
+  /** which independent check raised it */
+  source?: "rules" | "prism";
 }
 
 export type RuleOp = "==" | "!=" | ">" | ">=" | "<" | "<=" | "in" | "exists";
