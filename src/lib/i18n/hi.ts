@@ -14,7 +14,7 @@ export const PHRASES: Record<string, string> = {
   q_bleeding: "क्या कोई खून आ रहा है?",
   q_swelling: "क्या चेहरे या हाथों पर सूजन है?",
   noise: "पीछे शोर ज़्यादा है, फ़ोन मुँह के पास लाकर दोबारा बोलिए।",
-  d_sunita: "कौन सी सुनीता? वार्ड तीन वाली या वार्ड पाँच वाली?",
+  d_who: "यह किसके घर की विज़िट थी?",
   confirm_prompt: "यह सही है? हाँ या बदलें बोलिए।",
   alert_temp: "ख़तरा! बच्चे का तापमान ठीक नहीं है। एएनएम को आज ही बताएँ।",
   alert_weight: "ख़तरा! बच्चे का वज़न बहुत कम है। एएनएम को आज ही बताएँ।",
@@ -33,9 +33,8 @@ export const PHRASES: Record<string, string> = {
 };
 
 export const ALERT_ACTION = "एएनएम को आज ही बताएँ / रेफ़र करें";
-export const DISCLAIMER = "Demo thresholds; production must use official HBNC/ANC module values.";
-export const SYNTHETIC_BANNER = "डेमो: सिर्फ़ नकली (synthetic) डेटा";
-export const KEY_NOT_SET = "Key not set – Demo Mode chalaiye";
+export const DISCLAIMER =
+  "Alert limits are for demonstration. Before real use they must be checked against the official HBNC and ANC guidelines.";
 
 export const ENUM_HI: Record<string, string> = {
   feeding_well: "ठीक से पी रहा",
@@ -46,10 +45,34 @@ export const ENUM_HI: Record<string, string> = {
   absent: "नहीं",
 };
 
-export const SWEEP_CHIPS: { fieldId: string; labelHi: string }[] = [
-  { fieldId: "convulsions", labelHi: "झटके" },
-  { fieldId: "yellow_palms_soles", labelHi: "पीलापन" },
-  { fieldId: "umbilical_pus_redness", labelHi: "नाभि में मवाद" },
-  { fieldId: "lethargy_or_limp", labelHi: "सुस्ती" },
-  { fieldId: "chest_indrawing", labelHi: "छाती धँसना" },
+export const SWEEP_CHIPS: { fieldId: string; labelHi: string; labelEn: string }[] = [
+  { fieldId: "convulsions", labelHi: "झटके", labelEn: "Fits" },
+  { fieldId: "yellow_palms_soles", labelHi: "पीलापन", labelEn: "Yellow" },
+  { fieldId: "umbilical_pus_redness", labelHi: "नाभि में मवाद", labelEn: "Pus at navel" },
+  { fieldId: "lethargy_or_limp", labelHi: "सुस्ती", labelEn: "Limp or drowsy" },
+  { fieldId: "chest_indrawing", labelHi: "छाती धँसना", labelEn: "Chest sinking in" },
 ];
+
+/** English wording of the questions, for the screen only. */
+export const QUESTIONS_EN: Record<string, string> = {
+  q_temp: "What was the baby's temperature?",
+  q_weight: "What does the baby weigh?",
+  q_feeding: "Is the baby feeding well?",
+  q_breathing: "Is the baby breathing fast?",
+  q_sweep: "Fits, yellowness, pus at the navel, drowsiness or the chest sinking in: is there any of these?",
+  q_unit: "Was that Fahrenheit or Celsius?",
+  q_bp: "What was her blood pressure?",
+  q_months: "How many months pregnant is she?",
+  q_headache: "Does she have a severe headache or blurred vision?",
+  q_bleeding: "Is there any bleeding?",
+  q_swelling: "Is there swelling on her face or hands?",
+};
+
+export const ENUM_EN: Record<string, string> = {
+  feeding_well: "Feeding well",
+  poor: "Feeding less",
+  not_feeding: "Not feeding",
+  normal: "Normal",
+  reduced: "Reduced",
+  absent: "Absent",
+};
