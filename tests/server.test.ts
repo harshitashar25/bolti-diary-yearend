@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { clientIp, rateLimit, _resetRateLimit } from "@/lib/server/ratelimit";
 import { extractFields, extractionSchema, firstJsonObject, sanitiseExtraction } from "@/lib/server/extract";
 import { decide, transcribe } from "@/lib/server/providers/sarvam";
+import { isWaking } from "@/lib/server/db";
 import { spokenFields } from "@/lib/core/schemas";
 
 describe("ratelimit", () => {
@@ -16,6 +17,14 @@ describe("ratelimit", () => {
     const h = (x: Record<string, string>) => new Request("http://x", { headers: x });
     expect(clientIp(h({ "x-forwarded-for": "6.6.6.6, 10.0.0.1" }))).toBe("10.0.0.1");
     expect(clientIp(h({ "x-real-ip": "9.9.9.9", "x-forwarded-for": "6.6.6.6" }))).toBe("9.9.9.9");
+  });
+});
+
+describe("database connection", () => {
+  it("retries a waking database, not a wrong password", () => {
+    expect(isWaking({ code: "ECONNREFUSED" })).toBe(true);
+    expect(isWaking({ code: "57P03" })).toBe(true);
+    expect(isWaking({ code: "28P01", message: "password authentication failed" })).toBe(false);
   });
 });
 

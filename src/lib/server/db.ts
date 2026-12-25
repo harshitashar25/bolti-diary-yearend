@@ -10,14 +10,40 @@ export interface Db extends Q {
   close(): Promise<void>;
 }
 
+/** Refused, reset, not resolvable yet, or Postgres saying "the database system is starting up" (57P03). */
+export function isWaking(e: unknown): boolean {
+  const { code, message } = e as { code?: string; message?: string };
+  return ["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "57P03"].includes(code ?? "") || /timeout|terminated/i.test(message ?? "");
+}
+
 async function connectPg(url: string): Promise<Db> {
   const { Pool } = await import("pg");
-  const pool = new Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 8000 });
+  const pool = new Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 5000 });
   pool.on("error", () => console.error(JSON.stringify({ event: "db_idle_client_error" })));
+  // The hosted database sleeps when idle and needs a few seconds to wake: keep knocking for about 20 s.
+  // Only connecting is retried, never a statement, so nothing can run twice.
+  const connect = async () => {
+    const t0 = Date.now();
+    for (;;) {
+      try {
+        return await pool.connect();
+      } catch (e) {
+        if (Date.now() - t0 > 20_000 || !isWaking(e)) throw e;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+  };
   return {
-    query: (t, p) => pool.query(t, p) as never,
+    async query(t, p) {
+      const c = await connect();
+      try {
+        return (await c.query(t, p)) as never;
+      } finally {
+        c.release();
+      }
+    },
     async tx(fn) {
-      const c = await pool.connect();
+      const c = await connect();
       try {
         await c.query("begin");
         const out = await fn({ query: (t, p) => c.query(t, p) as never });
