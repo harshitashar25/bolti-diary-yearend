@@ -1,34 +1,27 @@
-// In-memory sliding-window rate limit: 40/min per IP, 120/min global, per route.
+// In-memory sliding window, per route. The app runs as a single instance; daily AI spend is capped in Postgres.
 const WINDOW_MS = 60_000;
-const PER_IP = 40;
-const GLOBAL = 120;
-
 const buckets = new Map<string, number[]>();
 
-function prune(arr: number[], now: number) {
-  while (arr.length && now - arr[0] >= WINDOW_MS) arr.shift();
-}
-
 export function clientIp(req: Request): string {
-  const xf = req.headers.get("x-forwarded-for");
-  if (xf) return xf.split(",")[0].trim();
-  return req.headers.get("x-real-ip") || "local";
+  // Railway's edge sets x-real-ip. The first x-forwarded-for entry can be forged by the caller, the last cannot.
+  return (
+    req.headers.get("x-real-ip") || req.headers.get("x-forwarded-for")?.split(",").pop()?.trim() || "local"
+  );
 }
 
 /** Returns null when allowed, or seconds to wait. */
-export function rateLimit(route: string, ip: string, now = Date.now()): number | null {
-  const gk = `${route}|*`;
-  const ik = `${route}|${ip}`;
-  const g = buckets.get(gk) ?? [];
-  const i = buckets.get(ik) ?? [];
-  prune(g, now);
-  prune(i, now);
-  buckets.set(gk, g);
-  buckets.set(ik, i);
-  if (i.length >= PER_IP) return Math.max(1, Math.ceil((WINDOW_MS - (now - i[0])) / 1000));
-  if (g.length >= GLOBAL) return Math.max(1, Math.ceil((WINDOW_MS - (now - g[0])) / 1000));
-  g.push(now);
-  i.push(now);
+export function rateLimit(route: string, who: string, perMin = 40, now = Date.now()): number | null {
+  const key = `${route}|${who}`;
+  const hits = (buckets.get(key) ?? []).filter((t) => now - t < WINDOW_MS);
+  if (hits.length >= perMin) {
+    buckets.set(key, hits);
+    return Math.max(1, Math.ceil((WINDOW_MS - (now - hits[0])) / 1000));
+  }
+  hits.push(now);
+  buckets.set(key, hits);
+  if (buckets.size > 5000) {
+    for (const [k, v] of buckets) if (now - v[v.length - 1] >= WINDOW_MS) buckets.delete(k);
+  }
   return null;
 }
 

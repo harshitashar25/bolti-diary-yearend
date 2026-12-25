@@ -1,61 +1,14 @@
-// Reads process.env at REQUEST time (never at module load) so `docker compose up`
-// with no keys works and keys added later are picked up after restart.
-export interface LlmConfig {
-  apiKey: string;
-  baseUrl: string;
-  model: string;
-  authHeader: "authorization" | "api-subscription-key";
-  provider: "custom" | "sarvam";
-}
-
-function v(name: string): string {
-  const x = process.env[name];
-  return typeof x === "string" ? x.trim() : "";
-}
+// Read at request time, so a key added in Railway works after a restart without a rebuild.
+const v = (name: string) => process.env[name]?.trim() ?? "";
+const n = (name: string, dflt: number) => (Number(v(name)) > 0 ? Number(v(name)) : dflt);
 
 export function getEnv() {
-  const sarvamKey = v("SARVAM_API_KEY");
-  const groqKey = v("GROQ_API_KEY");
-  const openaiKey = v("OPENAI_API_KEY");
-  const timeout = Number(v("STT_TIMEOUT_MS") || "15000");
   return {
-    sarvamKey,
+    sarvamKey: v("SARVAM_API_KEY"),
     sttModel: v("SARVAM_STT_MODEL") || "saaras:v4",
-    sttMode: v("SARVAM_STT_MODE") || "translit",
     ttsModel: v("SARVAM_TTS_MODEL") || "bulbul:v3",
-    sttTimeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 15000,
-    groqKey,
-    openaiKey,
-    llm: getLlmConfig(),
+    ttsSpeaker: v("SARVAM_TTS_SPEAKER") || "priya",
+    orgDailyCalls: n("AI_CALLS_PER_TEAM_PER_DAY", 250),
+    totalDailyCalls: n("AI_CALLS_TOTAL_PER_DAY", 3000),
   };
-}
-
-export function getLlmConfig(): LlmConfig | null {
-  const key = v("LLM_API_KEY");
-  const base = v("LLM_BASE_URL");
-  if (key && base) {
-    return {
-      apiKey: key,
-      baseUrl: base.replace(/\/+$/, ""),
-      model: v("LLM_MODEL") || "gpt-4o-mini",
-      authHeader: "authorization",
-      provider: "custom",
-    };
-  }
-  const sarvam = v("SARVAM_API_KEY");
-  if (sarvam) {
-    return {
-      apiKey: sarvam,
-      baseUrl: "https://api.sarvam.ai/v1",
-      model: "sarvam-105b",
-      authHeader: "api-subscription-key",
-      provider: "sarvam",
-    };
-  }
-  return null;
-}
-
-export function keyStatus() {
-  const e = getEnv();
-  return { sarvam: !!e.sarvamKey, llm: !!e.llm, whisper: !!(e.groqKey || e.openaiKey) };
 }
