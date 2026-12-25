@@ -10,45 +10,40 @@ export function rms(x: Float32Array | number[], start = 0, end = x.length): numb
   return Math.sqrt(s / n);
 }
 
-function median(a: number[]): number {
-  if (!a.length) return 0;
-  const s = [...a].sort((x, y) => x - y);
-  const m = Math.floor(s.length / 2);
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+/**
+ * Frames louder than this are speech. The noise floor is the quietest tenth of everything heard so far, so it does
+ * not matter whether she waits before talking or starts at once.
+ */
+export function vadThreshold(frames: number[]): number {
+  if (!frames.length) return 0.01;
+  const s = [...frames].sort((x, y) => x - y);
+  const floor = s[Math.floor((s.length - 1) * 0.1)];
+  const loud = s[Math.floor((s.length - 1) * 0.9)];
+  return Math.max(0.01, Math.min(3 * floor, Math.max(1.5 * floor, 0.5 * loud)));
 }
 
-/** max(0.01, 3 × median RMS of the first 300 ms). */
-export function vadThreshold(first300msFrameRms: number[]): number {
-  return Math.max(0.01, 3 * median(first300msFrameRms));
-}
-
-/** Streaming auto-stop: 2.0 s silence after ≥ 1 s of speech; hard stop at maxSec. */
+/** Auto-stop: 2 s of silence after at least 1 s of speech, 12 s with no speech at all, or maxSec. */
 export class VadTracker {
   private frames: number[] = [];
-  threshold = 0.01;
   speechFrames = 0;
   silentRun = 0;
-  totalFrames = 0;
   constructor(
     private silenceStopSec = 2,
     private minSpeechSec = 1,
     private maxSec = 90,
+    private noSpeechSec = 12,
   ) {}
   /** returns "stop" when recording should end */
   push(frameRms: number): "continue" | "stop" {
-    this.totalFrames++;
-    if (this.frames.length < 300 / FRAME_MS) {
-      this.frames.push(frameRms);
-      this.threshold = vadThreshold(this.frames);
-    }
-    if (frameRms >= this.threshold) {
-      this.speechFrames++;
-      this.silentRun = 0;
-    } else this.silentRun++;
+    this.frames.push(frameRms);
+    const threshold = vadThreshold(this.frames);
+    this.speechFrames = this.frames.filter((r) => r >= threshold).length;
+    this.silentRun = this.frames.length - 1 - this.frames.findLastIndex((r) => r >= threshold);
     const f = 1000 / FRAME_MS;
-    if (this.totalFrames >= this.maxSec * f) return "stop";
+    if (this.frames.length >= this.maxSec * f) return "stop";
     if (this.speechFrames >= this.minSpeechSec * f && this.silentRun >= this.silenceStopSec * f)
       return "stop";
+    if (this.speechFrames < this.minSpeechSec * f && this.frames.length >= this.noSpeechSec * f) return "stop";
     return "continue";
   }
 }
@@ -58,7 +53,7 @@ export function analysePcm(pcm: Float32Array, sampleRate: number): AudioMetrics 
   const fl = Math.max(1, Math.round((sampleRate * FRAME_MS) / 1000));
   const frames: number[] = [];
   for (let i = 0; i + fl <= pcm.length; i += fl) frames.push(rms(pcm, i, i + fl));
-  const th = vadThreshold(frames.slice(0, 300 / FRAME_MS));
+  const th = vadThreshold(frames);
   const speech = frames.filter((r) => r >= th);
   let clipped = 0;
   for (let i = 0; i < pcm.length; i++) if (Math.abs(pcm[i]) > 0.98) clipped++;

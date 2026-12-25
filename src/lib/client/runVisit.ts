@@ -1,33 +1,46 @@
 "use client";
-// Client orchestration: persists pipeline state in Dexie and writes alert/referral/due-list rows.
+// Runs the pure pipeline for a visit, stores each step on the phone, and asks for a sync when it matters.
 import { db, logDebug, type VisitRow } from "./db";
-import { todayStr } from "./seed";
+import { syncNow } from "./sync";
+import { ApiError, extractFields } from "./api";
 import { uid } from "@/lib/core/uid";
-import { localTime } from "@/lib/core/dates";
-import { addDays } from "@/lib/core/dates";
+import { localDate, localTime } from "@/lib/core/dates";
 import {
   runTranscript,
   applyFollowupAnswer,
   applyManualEdit,
-  type VisitState,
   type Extractor,
+  type VisitState,
 } from "@/lib/core/pipeline";
-import type { ExtractedFields, FieldValue, VisitType } from "@/lib/core/types";
-import { ASHA } from "@/lib/core/seedData";
+import type { Asha, ExtractedFields, FieldValue, VisitType } from "@/lib/core/types";
+import type { SessionUser } from "@/lib/server/auth";
+import type { Lang } from "@/lib/i18n/langs";
 import { detectVisitType } from "@/lib/core/visitType";
-import { extractFields, ApiError } from "./api";
+import { normaliseTranscript } from "@/lib/core/normalise";
+import { resolveBeneficiary } from "@/lib/core/resolve";
 
-export interface NewVisitInput {
-  transcript: string;
+export const todayStr = () => localDate(new Date());
+
+export function ashaOf(u: Pick<SessionUser, "id" | "name" | "village">): Asha {
+  return { id: u.id, name: u.name, nameHi: u.name, village: u.village };
+}
+
+interface Reading {
+  visitType: VisitType;
   extraction: ExtractedFields | null;
+  secondCheck: Record<string, number> | null;
   extractor: Extractor;
-  sttProvider: string;
-  durationSec: number;
-  repromptCount: number;
-  demoClipId?: string;
-  beneficiaryId?: string | null;
-  visitType?: VisitType;
-  visitId?: string;
+}
+
+/** 105B + Prism; if the service fails the visit still goes on with the built-in rule-based reader. */
+async function read(transcript: string, visitType: VisitType): Promise<Reading> {
+  try {
+    const r = await extractFields(transcript, visitType);
+    return { visitType, extraction: r.fields, secondCheck: r.secondCheck, extractor: r.fields ? "llm-result" : "heuristic" };
+  } catch (e) {
+    await logDebug("extract_fallback", e instanceof ApiError ? e.code : "error");
+    return { visitType, extraction: null, secondCheck: null, extractor: "heuristic" };
+  }
 }
 
 function rowFromState(prev: Partial<VisitRow>, s: VisitState): VisitRow {
@@ -48,199 +61,140 @@ function rowFromState(prev: Partial<VisitRow>, s: VisitState): VisitRow {
     editLog: s.editLog,
     hits: s.hits,
     status: prev.status ?? "draft",
-    demoReplay: prev.demoReplay ?? false,
-    demoClipId: prev.demoClipId,
+    lang: prev.lang ?? "hi-IN",
     extractor: s.extractor,
     extraction: prev.extraction ?? null,
     state: s,
     alertedRuleIds: prev.alertedRuleIds ?? [],
     createdAt: prev.createdAt ?? Date.now(),
     confirmedAt: prev.confirmedAt,
+    response: prev.response,
+    dirty: 1,
+    rev: (prev.rev ?? 0) + 1,
   };
 }
 
-export async function createVisit(input: NewVisitInput): Promise<VisitRow> {
-  const d = db();
-  const beneficiaries = await d.beneficiaries.toArray();
-  const id = input.visitId ?? uid("v");
+async function store(prev: Partial<VisitRow>, s: VisitState): Promise<VisitRow> {
+  const row = rowFromState(prev, s);
+  await db().visits.put(row);
+  // The ANM hears about danger now, not after the ASHA has finished the form.
+  if (row.hits.some((h) => h.severity === "red")) void syncNow();
+  return row;
+}
+
+export interface NewVisit {
+  transcript: string;
+  asha: Asha;
+  lang: Lang;
+  durationSec: number;
+  repromptCount: number;
+  source: "sarvam" | "manual";
+  beneficiaryId?: string;
+}
+
+export async function createVisit(input: NewVisit): Promise<VisitRow> {
+  const beneficiaries = await db().beneficiaries.toArray();
   const now = new Date();
+  // Decide whose visit and which register first, so 105B is given the right form.
+  const norm = normaliseTranscript(input.transcript);
+  const who = input.beneficiaryId ?? resolveBeneficiary(norm, beneficiaries).beneficiaryId;
+  const type = detectVisitType(norm, beneficiaries.find((b) => b.id === who)?.role) ?? "HBNC";
+  const r: Reading = input.transcript
+    ? await read(input.transcript, type)
+    : { visitType: type, extraction: null, secondCheck: null, extractor: "heuristic" };
   const s = runTranscript(input.transcript, {
     beneficiaries,
-    today: todayStr(),
+    today: localDate(now),
     nowTime: localTime(now),
-    extraction: input.extraction,
-    extractor: input.extractor,
-    beneficiaryId: input.beneficiaryId ?? undefined,
-    visitType: input.visitType,
-    asha: ASHA,
-    recordId: id,
-    sttProvider: input.sttProvider,
+    ...r,
+    beneficiaryId: input.beneficiaryId,
+    asha: input.asha,
+    recordId: uid("v"),
+    sttProvider: input.source,
   });
-  const row = rowFromState(
-    {
-      durationSec: input.durationSec,
-      repromptCount: input.repromptCount,
-      demoReplay: !!input.demoClipId,
-      demoClipId: input.demoClipId,
-      extraction: input.extraction,
-      status: "draft",
-    },
+  const row = await store(
+    { durationSec: input.durationSec, repromptCount: input.repromptCount, extraction: r.extraction, lang: input.lang },
     s,
   );
-  await d.visits.put(row);
-  await syncAlerts(row);
   await logDebug("visit_created", `${row.type}:${row.extractor}`);
   return row;
 }
 
-/** Re-run the pipeline for the same transcript (beneficiary or type change). Keeps follow-ups only if nothing asked yet. */
-export async function rerunVisit(visitId: string, patch: { beneficiaryId?: string; visitType?: VisitType }) {
-  const d = db();
-  const v = await d.visits.get(visitId);
-  if (!v) return null;
-  const beneficiaries = await d.beneficiaries.toArray();
-  // A type switch invalidates an extraction made for the other register: use the keyless extractor.
-  const typeChanged = !!patch.visitType && patch.visitType !== v.type;
-  const extraction = typeChanged ? null : v.extraction;
+/** Same words, different family or register. */
+export async function rerunVisit(id: string, patch: { beneficiaryId?: string; visitType?: VisitType }) {
+  const v = await db().visits.get(id);
+  if (!v || v.status === "confirmed") return null;
+  const beneficiaries = await db().beneficiaries.toArray();
+  const beneficiaryId = patch.beneficiaryId ?? v.beneficiaryId ?? undefined;
+  const role = beneficiaries.find((b) => b.id === beneficiaryId)?.role;
+  const type = patch.visitType ?? detectVisitType(v.transcriptNorm, role) ?? v.type;
+  const r: Reading =
+    type === v.type || !v.transcriptRaw
+      ? { visitType: type, extraction: v.extraction, secondCheck: v.state.secondCheck, extractor: v.extractor }
+      : await read(v.transcriptRaw, type);
   const s = runTranscript(v.transcriptRaw, {
     beneficiaries,
     today: v.state.meta.today,
     nowTime: v.state.meta.nowTime,
-    extraction,
-    extractor: extraction ? "llm-result" : "heuristic",
-    beneficiaryId: patch.beneficiaryId ?? v.beneficiaryId ?? undefined,
-    visitType: patch.visitType ?? (patch.beneficiaryId ? undefined : v.type),
-    asha: ASHA,
+    ...r,
+    beneficiaryId,
+    asha: v.state.meta.asha,
     recordId: v.id,
     sttProvider: v.sttProvider,
   });
-  const row = rowFromState({ ...v, extraction }, s);
-  await d.visits.put(row);
-  await syncAlerts(row);
-  return row;
+  return store({ ...v, extraction: r.extraction }, s);
 }
 
-export async function saveState(visitId: string, s: VisitState) {
-  const d = db();
-  const v = await d.visits.get(visitId);
-  if (!v) return null;
-  const row = rowFromState(v, s);
-  await d.visits.put(row);
-  await syncAlerts(row);
-  return row;
+async function change(id: string, fn: (s: VisitState) => VisitState) {
+  const v = await db().visits.get(id);
+  return v && v.status !== "confirmed" ? store(v, fn(v.state)) : null;
 }
 
-export async function answerFollowup(visitId: string, questionId: string, answer: string) {
-  const v = await db().visits.get(visitId);
-  if (!v) return null;
-  return saveState(visitId, applyFollowupAnswer(v.state, questionId, answer, new Date().toISOString()));
+const iso = () => new Date().toISOString();
+export const answerFollowup = (id: string, questionId: string, answer: string) =>
+  change(id, (s) => applyFollowupAnswer(s, questionId, answer, iso()));
+export const manualEdit = (id: string, field: string, value: FieldValue, reason: "manual" | "chip" = "manual") =>
+  change(id, (s) => applyManualEdit(s, field, value, iso(), reason));
+export const chipsDone = (id: string) => change(id, (s) => ({ ...s, chipsNeeded: false }));
+
+export async function markAlerted(id: string, ruleIds: string[]) {
+  const v = await db().visits.get(id);
+  if (v) await db().visits.update(id, { alertedRuleIds: [...new Set([...v.alertedRuleIds, ...ruleIds])] });
 }
 
-export async function manualEdit(
-  visitId: string,
-  fieldId: string,
-  value: FieldValue,
-  reason: "manual" | "chip" = "manual",
-) {
-  const v = await db().visits.get(visitId);
-  if (!v) return null;
-  return saveState(visitId, applyManualEdit(v.state, fieldId, value, new Date().toISOString(), reason));
-}
-
-/** Writes alert + referral rows for red hits as soon as they appear (idempotent). */
-export async function syncAlerts(v: VisitRow) {
-  const d = db();
-  const existing = await d.alerts.where("visitId").equals(v.id).toArray();
-  const have = new Set(existing.map((a) => a.ruleId));
-  for (const h of v.hits) {
-    if (have.has(h.ruleId)) continue;
-    await d.alerts.put({
-      id: uid("al"),
-      visitId: v.id,
-      beneficiaryId: v.beneficiaryId,
-      ruleId: h.ruleId,
-      severity: h.severity,
-      messageHi: h.messageHi,
-      createdAt: Date.now(),
-      acknowledged: false,
-    });
-    if (h.severity === "red") {
-      await d.referrals.put({
-        id: uid("rf"),
-        visitId: v.id,
-        beneficiaryId: v.beneficiaryId,
-        ruleId: h.ruleId,
-        reason: h.messageHi,
-        facilityHint: "ANM / PHC",
-        createdAt: Date.now(),
-        status: "logged",
-      });
-    }
-  }
-}
-
-export async function markAlerted(visitId: string, ruleIds: string[]) {
-  const d = db();
-  const v = await d.visits.get(visitId);
-  if (!v) return;
-  await d.visits.update(visitId, { alertedRuleIds: [...new Set([...(v.alertedRuleIds ?? []), ...ruleIds])] });
-}
-
-/** Red hits the ASHA has not yet been shown on the Alert screen. */
+/** Red hits the ASHA has not been shown yet. */
 export function unseenRed(v: VisitRow): string[] {
   return v.hits
     .filter((h) => h.severity === "red" && !(v.alertedRuleIds ?? []).includes(h.ruleId))
     .map((h) => h.ruleId);
 }
 
-export async function confirmVisit(visitId: string) {
+export async function confirmVisit(id: string) {
   const d = db();
-  const v = await d.visits.get(visitId);
-  if (!v) return;
-  const today = todayStr();
-  const ben = v.beneficiaryId ? await d.beneficiaries.get(v.beneficiaryId) : undefined;
   await d.transaction("rw", [d.visits, d.pendingAudio, d.dueList], async () => {
-    await d.visits.update(visitId, { status: "confirmed", confirmedAt: Date.now() });
-    // Raw audio is deleted on confirmation.
+    const v = await d.visits.get(id);
+    if (!v?.beneficiaryId || v.status === "confirmed") return;
+    const day = v.state.meta.today;
+    await d.visits.update(id, { status: "confirmed", confirmedAt: Date.now(), dirty: 1, rev: v.rev + 1 });
+    // The recording is deleted the moment the record is confirmed.
     const audio = await d.pendingAudio.toArray();
-    await d.pendingAudio.bulkDelete(audio.filter((a) => a.context.visitId === visitId).map((a) => a.id));
-    if (v.beneficiaryId) {
-      const due = await d.dueList.where("beneficiaryId").equals(v.beneficiaryId).toArray();
-      const open = due.find((x) => !x.done && x.date <= today); // never tick off a future visit
-      if (open) await d.dueList.update(open.id, { done: true, doneVisitId: visitId, completedDate: today });
-      const nextDate = (v.type === "HBNC" ? v.fields.next_due_date?.value : v.fields.nextDueDate?.value) as
-        string | null;
-      if (nextDate) {
-        await d.dueList.put({
-          id: `due-${v.beneficiaryId}-${nextDate}`,
-          date: nextDate,
-          beneficiaryId: v.beneficiaryId,
-          type: v.type,
-          labelHi: ben?.labelHi ?? "",
-          done: false,
-        });
-      }
-    }
+    await d.pendingAudio.bulkDelete(audio.filter((a) => a.context.visitId === id).map((a) => a.id));
+    // Same rule as the server (repo/visits.ts), so the list is right before the sync comes back.
+    const due = await d.dueList.where("beneficiaryId").equals(v.beneficiaryId).toArray();
+    for (const x of due.filter((x) => !x.doneVisitId && x.date <= day))
+      await d.dueList.update(x.id, { doneVisitId: id, completedDate: day });
+    const next = (v.type === "HBNC" ? v.fields.next_due_date : v.fields.nextDueDate)?.value;
+    if (typeof next === "string")
+      await d.dueList.put({ id: `due-${v.beneficiaryId}-${next}`, date: next, beneficiaryId: v.beneficiaryId, type: v.type });
   });
-  const fresh = await d.visits.get(visitId);
-  if (fresh) await syncAlerts(fresh);
-  await logDebug("visit_confirmed", v.type);
+  void syncNow();
 }
 
-/** Live extraction with graceful fallback to the keyless heuristic. */
-export async function extractOrHeuristic(
-  transcript: string,
-  visitTypeHint: VisitType | null,
-): Promise<{ extraction: ExtractedFields | null; extractor: Extractor; reason?: string }> {
-  const type = visitTypeHint ?? detectVisitType(transcript.toLowerCase()) ?? "HBNC";
-  try {
-    const r = await extractFields(transcript, type);
-    return { extraction: r.fields, extractor: "llm-result" };
-  } catch (e) {
-    return { extraction: null, extractor: "heuristic", reason: e instanceof ApiError ? e.code : "error" };
-  }
-}
-
-export function dueDateFrom(d: string, n: number) {
-  return addDays(d, n);
+export async function deleteDraft(id: string) {
+  const d = db();
+  const v = await d.visits.get(id);
+  if (!v || v.status === "confirmed") return;
+  await d.visits.delete(id);
+  const audio = await d.pendingAudio.toArray();
+  await d.pendingAudio.bulkDelete(audio.filter((a) => a.context.visitId === id).map((a) => a.id));
 }

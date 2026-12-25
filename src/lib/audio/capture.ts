@@ -4,6 +4,7 @@ import { VadTracker, rms, analysePcm, FRAME_MS } from "./vad";
 import { encodeWav } from "./wav";
 import type { AudioMetrics } from "./quality";
 import { getAudioContext } from "./play";
+import { splitPcm } from "./chunk";
 
 export const TARGET_SR = 16000;
 
@@ -38,6 +39,23 @@ export async function toMono16k(blob: Blob): Promise<Float32Array> {
   src.start();
   const rendered = await off.startRendering();
   return rendered.getChannelData(0).slice();
+}
+
+/** Any audio file -> the same shape a microphone recording has. */
+export async function toRecording(blob: Blob): Promise<Recording> {
+  const pcm = await toMono16k(blob);
+  return {
+    pcm,
+    wav: new Blob([encodeWav(pcm, TARGET_SR)], { type: "audio/wav" }),
+    metrics: analysePcm(pcm, TARGET_SR),
+  };
+}
+
+export async function splitWav(wav: Blob): Promise<Blob[]> {
+  if (wav.size <= 44 + 28 * TARGET_SR * 2) return [wav];
+  return splitPcm(await toMono16k(wav), TARGET_SR, 28).map(
+    (p) => new Blob([encodeWav(p, TARGET_SR)], { type: "audio/wav" }),
+  );
 }
 
 export async function startCapture(opts: {
@@ -98,12 +116,7 @@ export async function startCapture(opts: {
           cleanup();
           try {
             const blob = new Blob(chunks, { type: rec.mimeType || mime || "audio/webm" });
-            const pcm = await toMono16k(blob);
-            resolve({
-              pcm,
-              wav: new Blob([encodeWav(pcm, TARGET_SR)], { type: "audio/wav" }),
-              metrics: analysePcm(pcm, TARGET_SR),
-            });
+            resolve(await toRecording(blob));
           } catch (e) {
             reject(e);
           }

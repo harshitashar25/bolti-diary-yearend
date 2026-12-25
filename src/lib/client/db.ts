@@ -5,13 +5,21 @@ import type {
   Disagreement,
   EditLogEntry,
   ExtractedFields,
-  Household,
   RecordFields,
   RuleHit,
   VisitType,
 } from "@/lib/core/types";
 import type { VisitState, Extractor } from "@/lib/core/pipeline";
-import type { DueItem } from "@/lib/core/seedData";
+import type { Lang } from "@/lib/i18n/langs";
+
+export interface DueItem {
+  id: string;
+  date: string;
+  beneficiaryId: string;
+  type: VisitType;
+  doneVisitId?: string | null;
+  completedDate?: string | null;
+}
 
 export type VisitStatus = "draft" | "pending" | "confirmed";
 
@@ -32,37 +40,25 @@ export interface VisitRow {
   editLog: EditLogEntry[];
   hits: RuleHit[];
   status: VisitStatus;
-  demoReplay: boolean;
-  demoClipId?: string;
+  lang: Lang;
   extractor: Extractor;
   extraction: ExtractedFields | null;
   state: VisitState;
   alertedRuleIds: string[];
   createdAt: number;
   confirmedAt?: number;
+  /** 1 while the server has not acknowledged this version */
+  dirty: 0 | 1;
+  /** goes up on every local change, so an upload cannot hide a newer edit */
+  rev: number;
+  /** what the ANM decided */
+  response?: { action: "seen" | "visiting" | "refer"; by: string; at: string };
 }
 
-export interface AlertRow {
+export interface AreaRow {
   id: string;
-  visitId: string;
-  beneficiaryId: string | null;
-  ruleId: string;
-  severity: "red" | "amber";
-  messageHi: string;
-  createdAt: number;
-  acknowledged: boolean;
-  acknowledgedAt?: number;
-}
-
-export interface ReferralRow {
-  id: string;
-  visitId: string;
-  beneficiaryId: string | null;
-  ruleId: string;
-  reason: string;
-  facilityHint: string;
-  createdAt: number;
-  status: "logged" | "acknowledged";
+  name: string;
+  ward: number;
 }
 
 export interface PendingAudioRow {
@@ -73,7 +69,7 @@ export interface PendingAudioRow {
   attempts: number;
   lastError: string | null;
   nextAttemptAt: number;
-  context: { visitId?: string; durationSec?: number; kind: "visit" | "kept"; repromptCount?: number };
+  context: { visitId?: string; lang: Lang; repromptCount?: number };
 }
 
 export interface SettingRow {
@@ -89,24 +85,20 @@ export interface DebugRow {
 }
 
 class BoltiDB extends Dexie {
-  households!: Table<Household, string>;
+  areas!: Table<AreaRow, string>;
   beneficiaries!: Table<Beneficiary, string>;
   visits!: Table<VisitRow, string>;
-  alerts!: Table<AlertRow, string>;
-  referrals!: Table<ReferralRow, string>;
   dueList!: Table<DueItem, string>;
   pendingAudio!: Table<PendingAudioRow, string>;
   settings!: Table<SettingRow, string>;
   debugLog!: Table<DebugRow, number>;
 
-  constructor() {
-    super("bolti-diary");
+  constructor(name: string) {
+    super(name);
     this.version(1).stores({
-      households: "id, ward",
+      areas: "id, ward",
       beneficiaries: "id, householdId, role",
-      visits: "id, beneficiaryId, status, createdAt, type",
-      alerts: "id, visitId, severity",
-      referrals: "id, visitId",
+      visits: "id, beneficiaryId, status, createdAt, dirty",
       dueList: "id, date, beneficiaryId",
       pendingAudio: "id, createdAt, nextAttemptAt",
       settings: "key",
@@ -115,10 +107,24 @@ class BoltiDB extends Dexie {
   }
 }
 
-let _db: BoltiDB | null = null;
+let current: BoltiDB | null = null;
+
+/** Each signed-in ASHA has her own database on a shared phone. */
+export function openDb(userId: string) {
+  const name = `bolti-${userId}`;
+  if (current?.name === name) return;
+  current?.close();
+  current = new BoltiDB(name);
+}
+
 export function db(): BoltiDB {
-  if (!_db) _db = new BoltiDB();
-  return _db;
+  if (!current) throw new Error("no local database is open");
+  return current;
+}
+
+export async function deleteLocalData() {
+  await current?.delete();
+  current = null;
 }
 
 /** Ring buffer of 200 rows. Never personal data: event names and codes only. */

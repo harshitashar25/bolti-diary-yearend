@@ -2,12 +2,16 @@
 // One shared AudioContext + one HTMLAudioElement. Pre-generated WAV if present, else speechSynthesis (hi-IN).
 import { silentWav } from "./wav";
 import { PHRASES } from "@/lib/i18n/hi";
+import type { Lang } from "@/lib/i18n/langs";
+import { api, ApiError } from "@/lib/client/api";
 
 let ctx: AudioContext | null = null;
 let el: HTMLAudioElement | null = null;
 let unlocked = false;
 const exists = new Map<string, boolean>();
 const listeners = new Set<(blocked: boolean) => void>();
+let settle: ((ok: boolean) => void) | null = null;
+let speechOff = false; // the server has no Sarvam key: stop asking until the page reloads
 let lastBlocked: { src?: string; text: string } | null = null;
 
 export function getAudioContext(): AudioContext {
@@ -82,7 +86,9 @@ async function hasWav(id: string): Promise<boolean> {
 }
 
 function playSrc(src: string): Promise<boolean> {
+  settle?.(false);
   return new Promise((resolve) => {
+    settle = resolve;
     const a = audioEl();
     a.onended = () => resolve(true);
     a.onerror = () => resolve(false);
@@ -126,34 +132,41 @@ function speak(text: string): Promise<boolean> {
 }
 
 export type PlayMode = "wav" | "voice-fallback" | "none";
-
-/** Play a phrase-bank id. Text is always shown on screen by the caller as well. */
-export async function playPhrase(id: string, text = PHRASES[id] ?? ""): Promise<PlayMode> {
-  if (await hasWav(id)) {
-    if (await playSrc(`/audio/${id}.wav`)) return "wav";
-  }
-  return (await speak(text)) ? "voice-fallback" : "none";
+export interface Spoken {
+  mode: PlayMode;
 }
 
-/** Speak dynamic Devanagari text (read-back). Uses /api/tts if the key is set, else speechSynthesis. */
-export async function playText(text: string, useServerTts: boolean): Promise<PlayMode> {
-  if (useServerTts && navigator.onLine) {
+/** Hindi text -> spoken in `lang` by Bulbul (translated by Mayura first when needed). */
+async function say(
+  body: { phrase: string } | { text: string },
+  hindi: string,
+  lang: Lang,
+  onText?: (text: string) => void,
+): Promise<Spoken> {
+  if (navigator.onLine && !speechOff) {
     try {
-      const r = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: text.slice(0, 120) }),
-      });
-      if (r.ok) {
-        const url = URL.createObjectURL(await r.blob());
-        if (await playSrc(url)) return "wav";
-      }
-    } catch {
-      /* fall through */
+      const r = await api<{ text: string; audio: string }>("/api/speak", { body: { ...body, lang } });
+      onText?.(r.text); // on screen while it is being said
+      const bytes = Uint8Array.from(atob(r.audio), (c) => c.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+      const ok = await playSrc(url);
+      return { mode: ok ? "wav" : "none" };
+    } catch (e) {
+      speechOff = e instanceof ApiError && e.code === "key_not_set";
+      /* fall through to the phone's own Hindi voice */
     }
   }
-  return (await speak(text)) ? "voice-fallback" : "none";
+  return { mode: (await speak(hindi)) ? "voice-fallback" : "none" };
 }
+
+/** Play a phrase-bank id. Hindi is bundled with the app, so it works with no signal. */
+export async function playPhrase(id: string, lang: Lang = "hi-IN", onText?: (text: string) => void): Promise<Spoken> {
+  if (lang === "hi-IN" && (await hasWav(id)) && (await playSrc(`/audio/${id}.wav`))) return { mode: "wav" };
+  return say({ phrase: id }, PHRASES[id] ?? "", lang, onText);
+}
+
+export const playText = (hindi: string, lang: Lang, onText?: (text: string) => void) =>
+  say({ text: hindi.slice(0, 400) }, hindi, lang, onText);
 
 export async function retryBlocked() {
   if (lastBlocked?.src) {
@@ -167,6 +180,7 @@ export async function retryBlocked() {
 export function stopAudio() {
   try {
     el?.pause();
+    settle?.(false); // whoever was waiting for the sentence to end can move on
     window.speechSynthesis?.cancel();
   } catch {
     /* ignore */
