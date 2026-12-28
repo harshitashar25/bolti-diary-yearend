@@ -133,4 +133,51 @@ create table ai_usage (
 );
 `,
   },
+  {
+    id: "002_outcomes_and_illness",
+    sql: `
+-- How the mother or baby is after a red alert. The latest answer only.
+create table outcomes (
+  org_id uuid not null,
+  visit_id text not null,
+  outcome text not null check (outcome in ('better','same','worse','hospital')),
+  noted_at timestamptz not null,
+  received_at timestamptz not null default now(),
+  primary key (org_id, visit_id),
+  foreign key (org_id, visit_id) references visits(org_id, id) on delete cascade
+);
+-- Sickness in a ward: counts only, never names.
+create table illness_reports (
+  org_id uuid not null references orgs(id) on delete cascade,
+  id text not null,
+  asha_id uuid not null references users(id) on delete cascade,
+  area_id uuid not null references areas(id) on delete cascade,
+  symptom text not null,
+  people int not null check (people > 0),
+  houses int not null check (houses > 0),
+  same_water boolean not null,
+  danger boolean not null,
+  reported_at timestamptz not null,
+  received_at timestamptz not null default now(),
+  primary key (org_id, id)
+);
+create index illness_recent on illness_reports(org_id, reported_at desc);
+create table signal_reviews (
+  org_id uuid not null references orgs(id) on delete cascade,
+  area_id uuid not null references areas(id) on delete cascade,
+  symptom text not null,
+  anm_id uuid not null references users(id) on delete cascade,
+  closed_at timestamptz,
+  verified_at timestamptz,
+  primary key (org_id, area_id, symptom)
+);
+`,
+  },
+  {
+    id: "003_area_location",
+    sql: `
+-- One point per ward, set by the supervisor. Empty until she places it.
+alter table areas add column lat double precision, add column lng double precision;
+`,
+  },
 ];

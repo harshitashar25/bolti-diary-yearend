@@ -1,4 +1,5 @@
 import type { FieldDef, FieldValue, RecordField } from "@/lib/core/types";
+import type { Outcome } from "@/lib/core/outcome";
 import { ENUM_EN, ENUM_HI } from "@/lib/i18n/hi";
 
 export type T = (hi: string, en: string) => string;
@@ -33,6 +34,13 @@ export const fmtDate = (d: string | null | undefined, t: T) =>
   d ? new Date(`${d}T00:00:00`).toLocaleDateString(t("hi-IN", "en-IN"), { day: "numeric", month: "short" }) : "—";
 export const fmtWhen = (d: string | number, t: T) =>
   new Date(d).toLocaleString(t("hi-IN", "en-IN"), { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+export function outcomeText(o: Outcome, t: T): string {
+  if (o === "better") return t("पहले से ठीक", "Better");
+  if (o === "same") return t("वैसा ही", "The same");
+  if (o === "worse") return t("हालत बिगड़ी", "Worse");
+  return t("अस्पताल में", "In hospital");
+}
 
 export type ReplyAction = "seen" | "visiting" | "refer";
 /** The nurse's reply, as the ASHA reads it. */

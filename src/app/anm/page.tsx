@@ -8,13 +8,16 @@ import { toCsv, HBNC_COLUMNS, ANC_COLUMNS } from "@/lib/core/csv";
 import { hitFields } from "@/lib/core/rules";
 import { fieldDef } from "@/lib/core/schemas";
 import { telLink } from "@/lib/core/share";
+import type { Outcome } from "@/lib/core/outcome";
+import type { Signal } from "@/lib/core/signals";
 import { useT } from "@/lib/i18n/ui";
 import { TopBar } from "@/components/TopBar";
 import { Banner } from "@/components/Banner";
 import { Sheet } from "@/components/Sheet";
 import { RecordCard } from "@/components/RecordCard";
 import { EvidenceSheet } from "@/components/EvidenceSheet";
-import { fmtDate, fmtWhen, replyText, type ReplyAction } from "@/components/format";
+import { Signals } from "@/components/Signals";
+import { fmtDate, fmtWhen, outcomeText, replyText, type ReplyAction } from "@/components/format";
 
 interface Item {
   id: string;
@@ -30,6 +33,10 @@ interface Item {
   alerts: { ruleId: string; severity: "red" | "amber"; hi: string; en: string }[];
   action: ReplyAction | null;
   respondedAt: string | null;
+  outcome: Outcome | null;
+  outcomeAt: string | null;
+  /** worse since her last answer */
+  worsened: boolean;
 }
 interface Overview {
   visits: Item[];
@@ -47,6 +54,7 @@ export default function AnmPage() {
   const t = useT();
   const user = useUser();
   const { data, error, reload } = usePoll<Overview>("/api/anm/overview", 10_000);
+  const illness = usePoll<{ signals: Signal[] }>("/api/illness", 15_000);
   const [record, setRecord] = useState<VisitRow | null>(null);
   const [field, setField] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
@@ -69,6 +77,11 @@ export default function AnmPage() {
       await api(`/api/anm/alerts/${encodeURIComponent(id)}`, { body: { action } });
       await reload();
     });
+  const decide = (s: Signal, decision: "verified" | "closed") =>
+    act(`${s.areaId}|${s.symptom}`, async () => {
+      await api("/api/anm/signals", { body: { areaId: s.areaId, symptom: s.symptom, decision, seenAt: s.lastAt } });
+      await illness.reload();
+    });
   const exportCsv = (type: "HBNC" | "ANC") =>
     act("csv", async () => {
       const ids = data!.visits.filter((v) => v.type === type && v.status === "confirmed").map((v) => v.id);
@@ -81,14 +94,17 @@ export default function AnmPage() {
     });
 
   const who = (v: Item) => (v.name ? t(v.labelHi ?? v.name, `${v.name}, ${v.area}`) : t("परिवार अभी नहीं चुना", "Family not chosen yet"));
-  const urgent = data?.visits.filter((v) => v.level === "red" && !v.action) ?? [];
-  const rest = data?.visits.filter((v) => !(v.level === "red" && !v.action)) ?? [];
+  const needsAnswer = (v: Item) => v.level === "red" && (!v.action || v.worsened);
+  const urgent = data?.visits.filter(needsAnswer) ?? [];
+  const rest = data?.visits.filter((v) => !needsAnswer(v)) ?? [];
+  const signals = illness.data?.signals ?? [];
+  const how = (v: Item) => v.outcome && `${t("अब", "Now")}: ${outcomeText(v.outcome, t)}, ${fmtWhen(v.outcomeAt!, t)}`;
 
   return (
     <>
       <TopBar title={t("एएनएम डेस्क", "Nurse's desk")} back={user.role === "admin" ? "/admin" : null} wide />
       <main className="mx-auto grid max-w-5xl gap-8 p-4 pb-16">
-        {(error || problem) && <Banner tone="danger">{error || problem}</Banner>}
+        {(error || illness.error || problem) && <Banner tone="danger">{error || illness.error || problem}</Banner>}
         {!data && !error && <p role="status">{t("आ रहा है…", "Loading…")}</p>}
         {data && (
           <>
@@ -103,6 +119,7 @@ export default function AnmPage() {
                       <ul className="mt-2 list-disc pl-5 text-lg font-semibold text-danger">
                         {v.alerts.filter((a) => a.severity === "red").map((a) => <li key={a.ruleId}>{t(a.hi, a.en)}</li>)}
                       </ul>
+                      {v.outcome && <p className={`mt-2 font-semibold ${v.worsened ? "text-danger" : ""}`}>{how(v)}</p>}
                     </div>
                     {canReply && (
                       <div className="grid gap-2 sm:grid-cols-3">
@@ -120,6 +137,23 @@ export default function AnmPage() {
               </ul>
             </section>
 
+            {signals.length > 0 && (
+              <section>
+                <h2 className="mb-2 text-xl font-bold">{t("मोहल्ले में बीमारी, पिछले 7 दिन", "Sickness in the wards, last 7 days")}</h2>
+                <Signals
+                  signals={signals}
+                  actions={(s) =>
+                    canReply && (
+                      <div className="flex flex-wrap gap-2">
+                        {s.level !== "alert" && <button className="btn-danger" disabled={busy === `${s.areaId}|${s.symptom}`} onClick={() => void decide(s, "verified")}>{t("जाँच ली, सच है", "Checked: confirm it")}</button>}
+                        <button className="btn-outline" disabled={busy === `${s.areaId}|${s.symptom}`} onClick={() => void decide(s, "closed")}>{s.level === "alert" ? t("अब ख़त्म", "It is over") : t("चिंता की बात नहीं", "Not a concern")}</button>
+                      </div>
+                    )
+                  }
+                />
+              </section>
+            )}
+
             <section>
               <h2 className="mb-2 text-xl font-bold">{t("बाक़ी विज़िट, पिछले 60 दिन", "Other visits, last 60 days")}</h2>
               {rest.length === 0 ? (
@@ -134,6 +168,7 @@ export default function AnmPage() {
                         <span className={v.level === "none" ? "text-ink-soft" : "font-semibold"}>
                           {v.level === "none" ? t("कोई नियम नहीं लगा", "No alert rule fired") : v.alerts.map((a) => t(a.hi, a.en)).join(", ")}
                           {v.action && <span className="block font-normal text-brand">{replyText(v.action, t)}</span>}
+                          {v.outcome && <span className="block font-normal text-ink-soft">{how(v)}</span>}
                         </span>
                       </button>
                     </li>

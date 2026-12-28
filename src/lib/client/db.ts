@@ -10,6 +10,8 @@ import type {
   VisitType,
 } from "@/lib/core/types";
 import type { VisitState, Extractor } from "@/lib/core/pipeline";
+import type { Outcome } from "@/lib/core/outcome";
+import type { Symptom } from "@/lib/core/signals";
 import type { Lang } from "@/lib/i18n/langs";
 
 export interface DueItem {
@@ -53,6 +55,22 @@ export interface VisitRow {
   rev: number;
   /** what the ANM decided */
   response?: { action: "seen" | "visiting" | "refer"; by: string; at: string };
+  /** how they are after a red alert */
+  outcome?: { value: Outcome; at: number };
+  /** 1 while the server has not acknowledged the outcome */
+  outcomeDirty?: 0 | 1;
+}
+
+/** A sickness count waiting to be sent. Deleted once the server has it. */
+export interface IllnessRow {
+  id: string;
+  areaId: string;
+  symptom: Symptom;
+  people: number;
+  houses: number;
+  sameWater: boolean;
+  danger: boolean;
+  at: number;
 }
 
 export interface AreaRow {
@@ -92,6 +110,7 @@ class BoltiDB extends Dexie {
   pendingAudio!: Table<PendingAudioRow, string>;
   settings!: Table<SettingRow, string>;
   debugLog!: Table<DebugRow, number>;
+  illness!: Table<IllnessRow, string>;
 
   constructor(name: string) {
     super(name);
@@ -104,6 +123,7 @@ class BoltiDB extends Dexie {
       settings: "key",
       debugLog: "++id, ts",
     });
+    this.version(2).stores({ illness: "id" });
   }
 }
 

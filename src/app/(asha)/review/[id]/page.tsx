@@ -19,6 +19,7 @@ import { TopBar } from "@/components/TopBar";
 import { RecordCard } from "@/components/RecordCard";
 import { EvidenceSheet } from "@/components/EvidenceSheet";
 import { HouseholdPicker } from "@/components/HouseholdPicker";
+import { OutcomeButtons } from "@/components/OutcomeButtons";
 import { FollowupBubble } from "@/components/FollowupBubble";
 import { fmtDate, fmtWhen, replyText } from "@/components/format";
 
@@ -186,6 +187,12 @@ export default function ReviewPage() {
           <Link href={`/alert/${id}`} className="btn-danger w-full">
             {t(`ख़तरे के ${red.length} लक्षण: एएनएम को आज ही बताएँ`, `${red.length === 1 ? "Danger sign" : `${red.length} danger signs`}: tell the nurse today`)}
           </Link>
+        )}
+        {confirmed && red.length > 0 && (
+          <section className="card grid gap-3">
+            <h2 className="text-xl font-bold">{t("अब हालत कैसी है?", "How are they now?")}</h2>
+            <OutcomeButtons visit={visit} />
+          </section>
         )}
         {amber.map((h) => <Banner key={h.ruleId} tone="warn">{t(h.messageHi, h.messageEn)}</Banner>)}
 

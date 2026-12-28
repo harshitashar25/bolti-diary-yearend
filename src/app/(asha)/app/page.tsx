@@ -11,10 +11,12 @@ import { unsyncedCount } from "@/lib/client/sync";
 import { useSession, useUser } from "@/lib/client/session";
 import { unlockAudio } from "@/lib/audio/play";
 import { LANGS, type Lang } from "@/lib/i18n/langs";
+import { outcomeDue } from "@/lib/core/outcome";
 import { SAMPLES } from "@/lib/core/samples";
 import { useT } from "@/lib/i18n/ui";
 import { TopBar } from "@/components/TopBar";
 import { Banner } from "@/components/Banner";
+import { OutcomeButtons } from "@/components/OutcomeButtons";
 import { MicButton } from "@/components/MicButton";
 import { Sheet } from "@/components/Sheet";
 import { fmtDate, replyText } from "@/components/format";
@@ -66,6 +68,7 @@ export default function Home() {
   const later = open.filter((x) => x.date > today).slice(0, 5);
   const doneToday = due.filter((x) => x.completedDate === today && x.doneVisitId);
   const drafts = visits.filter((v) => v.status !== "confirmed");
+  const askHow = visits.filter((v) => outcomeDue(v, Date.now()));
   const replies = visits.filter((v) => v.response).slice(0, 3);
 
   const start = async (href: string) => {
@@ -87,13 +90,21 @@ export default function Home() {
 
         {!online && <Banner tone="warn">{t("इंटरनेट नहीं है। बोलते रहिए, सब फ़ोन में सुरक्षित रहेगा।", "No internet. Keep recording: everything is kept on this phone.")}</Banner>}
         {(waiting > 0 || unsynced > 0) && (
-          <Banner>{t(`${waiting + unsynced} विज़िट भेजी जानी बाक़ी`, `Visits waiting to be sent: ${waiting + unsynced}`)}</Banner>
+          <Banner>{t(`${waiting + unsynced} रिकॉर्ड भेजे जाने बाक़ी`, `Records waiting to be sent: ${waiting + unsynced}`)}</Banner>
         )}
         {replies.map((v) => (
           <Link key={v.id} href={`/review/${v.id}`} className="card block border-brand bg-brand-light">
             <span className="block text-lg font-bold">{replyText(v.response!.action, t)}</span>
             <span>{nameOf(v.beneficiaryId)} · {v.response!.by}</span>
           </Link>
+        ))}
+
+        {askHow.map((v) => (
+          <section key={v.id} className="card grid gap-3 border-danger">
+            <h3 className="text-lg font-bold">{t(`${nameOf(v.beneficiaryId)}: अब हालत कैसी है?`, `${nameOf(v.beneficiaryId)}: how are they now?`)}</h3>
+            {/* The card goes once answered; "worse" opens the record, which offers the ambulance. */}
+            <OutcomeButtons visit={v} onPick={(o) => o === "worse" && router.push(`/review/${v.id}`)} />
+          </section>
         ))}
 
         <section className="card grid justify-items-center gap-4 py-6">
@@ -111,6 +122,11 @@ export default function Home() {
           </label>
           <button className="btn-quiet" onClick={() => router.push("/listen?type=1")}>{t("बोल नहीं सकती? लिखकर भरें", "Can't speak now? Type it")}</button>
         </section>
+
+        <div className="grid grid-cols-2 gap-2">
+          <Link href="/emergency" className="btn-danger">{t("आपात मदद", "Emergency help")}</Link>
+          <Link href="/illness" className="btn-outline">{t("मोहल्ले में बीमारी", "Ward sickness")}</Link>
+        </div>
 
         {user.isDemo && session?.ai && (
           <section>

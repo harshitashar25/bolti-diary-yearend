@@ -9,6 +9,7 @@ import { useT } from "@/lib/i18n/ui";
 import { TopBar } from "@/components/TopBar";
 import { Banner } from "@/components/Banner";
 import { Sheet } from "@/components/Sheet";
+import { WardMap, type Area } from "@/components/WardMap";
 
 interface Person {
   id: string;
@@ -21,7 +22,7 @@ interface Person {
   covered: number;
 }
 interface Overview {
-  areas: { id: string; name: string; ward: number; houses: number; covered: number }[];
+  areas: Area[];
   users: Person[];
 }
 
@@ -67,6 +68,7 @@ export default function AdminPage() {
 
   const ashas = data?.users.filter((u) => u.role === "asha") ?? [];
   const nurses = data?.users.filter((u) => u.role === "anm") ?? [];
+  const ashasOf = (id: string) => ashas.filter((u) => u.area_ids.includes(id)).map((u) => u.name).join(", ");
   const areaName = (id: string) => data?.areas.find((a) => a.id === id)?.name ?? "";
   const pinProps = { name: "pin", className: "input", inputMode: "numeric" as const, pattern: "\\d{6}", minLength: 6, maxLength: 6, required: true, autoComplete: "off", title: "6 digits" };
 
@@ -93,6 +95,8 @@ export default function AdminPage() {
             </ol>
           </section>
         )}
+
+        {!!data?.areas.length && <WardMap areas={data.areas} ashasOf={ashasOf} reload={reload} />}
 
         <section>
           <div className="mb-2 flex items-center justify-between">
@@ -127,7 +131,7 @@ export default function AdminPage() {
               <li key={a.id} className="grid items-center gap-x-6 px-4 py-3 sm:grid-cols-[1.2fr_1.6fr_auto]">
                 <span className="font-semibold">{a.name}</span>
                 <span><span className="mb-1 block"><b>{a.covered}</b> {t(`/ ${a.houses} घर`, `of ${a.houses} houses`)}</span><Bar {...a} /></span>
-                <span className="text-ink-soft">{ashas.filter((u) => u.area_ids.includes(a.id)).map((u) => u.name).join(", ") || <b className="text-danger">{t("कोई आशा नहीं", "No ASHA")}</b>}</span>
+                <span className="text-ink-soft">{ashasOf(a.id) || <b className="text-danger">{t("कोई आशा नहीं", "No ASHA")}</b>}</span>
               </li>
             ))}
             {data && !data.areas.length && <li className="px-4 py-3">{t("अभी कोई इलाक़ा नहीं।", "No areas yet.")}</li>}

@@ -1,6 +1,6 @@
 // Lets the app open with no signal. Never touches /api: health data is not kept in this cache.
-const CACHE = "bolti-v1";
-const PAGES = ["/app", "/listen", "/settings"];
+const CACHE = "bolti-v2";
+const PAGES = ["/app", "/listen", "/settings", "/emergency", "/illness"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(PAGES)).then(() => self.skipWaiting()));

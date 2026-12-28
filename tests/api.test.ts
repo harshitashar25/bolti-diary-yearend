@@ -20,9 +20,13 @@ import * as admin from "@/app/api/admin/overview/route";
 import * as users from "@/app/api/admin/users/route";
 import * as user1 from "@/app/api/admin/users/[id]/route";
 import * as areas from "@/app/api/admin/areas/route";
+import * as area1 from "@/app/api/admin/areas/[id]/route";
 import * as assign from "@/app/api/admin/assign/route";
 import * as org from "@/app/api/admin/org/route";
 import * as extract from "@/app/api/extract/route";
+import * as illness from "@/app/api/illness/route";
+import * as signalR from "@/app/api/anm/signals/route";
+import * as outcome from "@/app/api/sync/outcomes/route";
 import * as health from "@/app/api/health/route";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -206,6 +210,82 @@ describe("a real team, from sign-up", () => {
     const c = await practice("asha");
     await hit(logoutR.POST, { cookie: c, body: {} });
     expect((await hit(sync.GET, { cookie: c })).status).toBe(401);
+  });
+});
+
+describe("after a red alert", () => {
+  it("worse puts the visit back in front of the nurse, until she answers again", async () => {
+    const asha = await practice("asha");
+    const bens = (await hit(sync.GET, { cookie: asha })).json.beneficiaries;
+    await hit(push.POST, { cookie: asha, body: upload(visit(bens, "v_out1")) });
+    const anmC = await practice("anm", asha);
+    const answer = () => hit(respond.POST, { cookie: anmC, params: { visitId: "v_out1" }, body: { action: "visiting" } });
+    const seen = async () => (await hit(anm.GET, { cookie: anmC })).json.visits[0];
+    await answer();
+    expect(await seen()).toMatchObject({ outcome: null, worsened: false });
+    const worse = { visitId: "v_out1", value: "worse", at: Date.now() - 1000 };
+    expect((await hit(outcome.POST, { cookie: asha, body: worse })).status).toBe(200);
+    expect(await seen()).toMatchObject({ outcome: "worse", worsened: true });
+    await answer();
+    await hit(outcome.POST, { cookie: asha, body: worse }); // a retry must not raise it again
+    expect(await seen()).toMatchObject({ outcome: "worse", worsened: false });
+    expect((await hit(sync.GET, { cookie: asha })).json.outcomes).toMatchObject([{ visitId: "v_out1", value: "worse" }]);
+    expect((await hit(outcome.POST, { cookie: await practice("asha"), body: worse })).status).toBe(404);
+  });
+});
+
+describe("sickness in a ward", () => {
+  it("counts once, is sealed per team, and closing spares a later report", async () => {
+    const asha = await practice("asha");
+    const areaId = (await hit(sync.GET, { cookie: asha })).json.areas[0].id;
+    const body = { id: "ill_1", areaId, symptom: "rash", people: 6, houses: 3, sameWater: false, danger: false, at: Date.now() };
+    for (let i = 0; i < 3; i++) expect((await hit(illness.POST, { cookie: asha, body })).status).toBe(200);
+    const rash = async (cookie: string) => (await hit(illness.GET, { cookie })).json.signals.find((s: any) => s.symptom === "rash");
+    expect(await rash(asha)).toMatchObject({ level: "watch", people: 6, houses: 3 });
+
+    const other = await practice("asha");
+    expect(await rash(other)).toBeUndefined();
+    expect((await hit(illness.POST, { cookie: other, body: { ...body, id: "ill_x" } })).status).toBe(403);
+    expect((await hit(illness.POST, { cookie: asha, body: { ...body, houses: 9 } })).status).toBe(400);
+
+    const anmC = await practice("anm", asha);
+    const seenAt = (await rash(anmC)).lastAt;
+    const decide = (decision: string, cookie = anmC) => hit(signalR.POST, { cookie, body: { areaId, symptom: "rash", decision, seenAt } });
+    expect((await decide("verified", asha)).status).toBe(403);
+    expect((await decide("verified", await practice("anm"))).status).toBe(404);
+    expect((await decide("verified")).status).toBe(200);
+    expect((await rash(asha)).level).toBe("alert");
+    await new Promise((r) => setTimeout(r, 5));
+    await hit(illness.POST, { cookie: asha, body: { ...body, id: "ill_2", people: 1, houses: 1 } });
+    await decide("closed");
+    expect(await rash(anmC)).toMatchObject({ level: "log", people: 1 });
+  });
+});
+
+describe("the supervisor's map", () => {
+  it("shows what is waiting in each ward, and only she can place a ward", async () => {
+    const asha = await practice("asha");
+    const bens = (await hit(sync.GET, { cookie: asha })).json.beneficiaries;
+    await hit(push.POST, { cookie: asha, body: upload(visit(bens, "v_map")) });
+    const adminC = await practice("admin", asha);
+    const ward = async (n: number) => (await hit(admin.GET, { cookie: adminC })).json.areas.find((a: any) => a.ward === n);
+    expect(await ward(3)).toMatchObject({ waiting: 1, lat: 28.806 });
+    expect(await ward(1)).toMatchObject({ waiting: 0 });
+    const anmC = await practice("anm", asha);
+    await hit(respond.POST, { cookie: anmC, params: { visitId: "v_map" }, body: { action: "seen" } });
+    expect((await ward(3)).waiting).toBe(0);
+    await hit(outcome.POST, { cookie: asha, body: { visitId: "v_map", value: "worse", at: Date.now() } });
+    expect((await ward(3)).waiting).toBe(1);
+
+    const six = await ward(6);
+    expect(six).toMatchObject({ lat: null, lng: null });
+    const move = (cookie: string, body: unknown, id = six.id) => hit(area1.PATCH, { cookie, params: { id }, body, method: "PATCH" });
+    expect((await move(adminC, { lat: 28.80149, lng: 79.0456 })).status).toBe(200);
+    expect(await ward(6)).toMatchObject({ lat: 28.801, lng: 79.046 });
+    expect((await move(adminC, { lat: 128, lng: 79 })).status).toBe(400);
+    expect((await move(adminC, { lat: 28, lng: 79 }, "nope")).status).toBe(404);
+    expect((await move(asha, { lat: 28, lng: 79 })).status).toBe(403);
+    expect((await move(await practice("admin"), { lat: 28, lng: 79 })).status).toBe(404);
   });
 });
 

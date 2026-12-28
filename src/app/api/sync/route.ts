@@ -4,7 +4,7 @@ import { beneficiariesFor } from "@/lib/server/repo/families";
 
 /** Everything the ASHA's phone needs to work offline, plus the ANM's replies. */
 export const GET = route("sync_pull", { roles: ["asha"], perMin: 60 }, async ({ db, user }) => {
-  const [beneficiaries, areas, due, visits, responses] = await Promise.all([
+  const [beneficiaries, areas, due, visits, responses, outcomes] = await Promise.all([
     beneficiariesFor(db, user.id),
     db.query(
       `select a.id, a.name, a.ward from areas a join area_assignments x on x.area_id = a.id where x.asha_id = $1 order by a.ward`,
@@ -31,6 +31,12 @@ export const GET = route("sync_pull", { roles: ["asha"], perMin: 60 }, async ({ 
         where v.asha_id = $1 and r.created_at > now() - interval '60 days'`,
       [user.id],
     ),
+    db.query(
+      `select o.visit_id as "visitId", o.outcome as value, o.noted_at as at
+         from outcomes o join visits v on v.org_id = o.org_id and v.id = o.visit_id
+        where v.asha_id = $1 and v.visited_at > now() - interval '60 days'`,
+      [user.id],
+    ),
   ]);
   return {
     beneficiaries,
@@ -38,5 +44,6 @@ export const GET = route("sync_pull", { roles: ["asha"], perMin: 60 }, async ({ 
     due: due.rows,
     visits: visits.rows.map((v) => v.payload),
     responses: responses.rows,
+    outcomes: outcomes.rows,
   };
 });

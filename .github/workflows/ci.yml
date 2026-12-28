@@ -1,0 +1,49 @@
+# Runs on every pull request and every push to main.
+# Railway waits for this to pass on main before it deploys (see docs/DEPLOYMENT.md).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Types, tests and eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run eval
+
+  container:
+    name: Production image on Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      POSTGRES_PASSWORD: ci-only
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and start, waiting until healthy
+        run: docker compose up --build --detach --wait --wait-timeout 180
+      - name: Open a practice team (uses every table a new team needs)
+        run: |
+          curl --fail --silent --show-error http://localhost:3000/api/health
+          curl --fail --silent --show-error -H 'content-type: application/json' -d '{"role":"admin"}' http://localhost:3000/api/auth/demo
+      - name: Logs
+        if: failure()
+        run: docker compose logs --no-color

@@ -1,5 +1,6 @@
 "use client";
 // Runs the pure pipeline for a visit, stores each step on the phone, and asks for a sync when it matters.
+import type { Outcome } from "@/lib/core/outcome";
 import { db, logDebug, type VisitRow } from "./db";
 import { syncNow } from "./sync";
 import { ApiError, extractFields } from "./api";
@@ -187,6 +188,11 @@ export async function confirmVisit(id: string) {
     if (typeof next === "string")
       await d.dueList.put({ id: `due-${v.beneficiaryId}-${next}`, date: next, beneficiaryId: v.beneficiaryId, type: v.type });
   });
+  void syncNow();
+}
+
+export async function recordOutcome(id: string, value: Outcome) {
+  await db().visits.update(id, { outcome: { value, at: Date.now() }, outcomeDirty: 1 });
   void syncNow();
 }
 

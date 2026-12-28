@@ -19,7 +19,10 @@ ASHA workers visit newborns and pregnant women at home, then write the same fact
 3. If something important is missing or doubtful it asks, out loud, up to three questions.
 4. Fixed rules check for danger signs. A red alert goes to the **nurse (ANM)** at once, before the form is finished. Her reply appears on the ASHA's phone.
 5. The record is read back, and saved only after the ASHA says yes. The app can then speak advice to the family in their language.
-6. The **supervisor** sees which houses were covered this month, manages wards and accounts, and can delete all of the team's data.
+6. After a red alert the ASHA is asked the next day how they are. **Worse** puts the visit back in front of the nurse.
+7. The ASHA can also send a count of fever, diarrhoea and similar sickness in a ward. Fixed rules rank it, show why, and the **nurse** confirms or closes it.
+8. **Emergency help** calls 108 in one tap and shows what to say and first steps, with no signal needed to open it.
+9. The **supervisor** sees which houses were covered this month and a map of the wards: danger alerts waiting, sickness and overdue visits. She also manages wards and accounts, and can delete all of the team's data.
 
 Recording works with no signal: the audio waits on the phone and is processed when the internet returns.
 
@@ -40,6 +43,8 @@ All calls are in [`src/lib/server/providers/sarvam.ts`](src/lib/server/providers
 - A model only extracts. Code checks that every value is supported by the transcript, and drops it if not.
 - A sign nobody mentioned is "not said", never "no".
 - Alerts come from 17 fixed rules in [`rules/rules.json`](rules/rules.json), run again on the server.
+- Sickness counts are ranked by fixed limits in [`src/lib/core/signals.ts`](src/lib/core/signals.ts). They hold no names, and only the nurse can confirm one.
+- The first steps on the emergency page are general and have not been reviewed by a clinician.
 - **The alert limits are for demonstration and have not been clinically validated.** This is not a medical device. Do not enter real patients' details.
 
 ## Run it
@@ -67,7 +72,7 @@ Docker: `POSTGRES_PASSWORD=... docker compose up`. Railway: [docs/DEPLOYMENT.md]
 ## Tests
 
 ```bash
-npm test            # 130 tests; API routes run on a real Postgres engine
+npm test            # 139 tests; API routes run on a real Postgres engine
 npm run typecheck
 npm run eval        # 32 written cases, offline
 EVAL_LLM=1 npm run eval   # the same cases through 105B and Prism (paid)
@@ -91,4 +96,4 @@ The cases were written by the author of the rules, so read this as a regression 
 
 [Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Deployment](docs/DEPLOYMENT.md) · [Security](docs/SECURITY.md) · [Demo script](docs/DEMO.md)
 
-Built with Next.js 15, React 19, Postgres, Dexie, Tailwind CSS and Zod. Font: Anek Devanagari (SIL OFL 1.1).
+Built with Next.js 15, React 19, Postgres, Dexie, Leaflet, Tailwind CSS and Zod. Map © OpenStreetMap contributors. Font: Anek Devanagari (SIL OFL 1.1).

@@ -12,9 +12,14 @@ JSON over HTTPS. Sessions use the `bolti_session` cookie. Errors look like `{"er
 | `POST /api/speak` | ASHA, nurse | Hindi text or phrase id → text and WAV in the chosen language |
 | `GET /api/sample/:id` | ASHA | An invented note spoken by Bulbul |
 | `GET /api/sync`, `POST /api/sync/visits` | ASHA | Pull the working set, push one visit |
+| `POST /api/sync/outcomes` | ASHA | How they are after a red alert: `better`, `same`, `worse` or `hospital` |
+| `GET /api/illness` | ASHA (her wards), nurse, supervisor | Sickness by ward over 7 days, with level and reasons |
+| `POST /api/illness` | ASHA | One sickness count. Safe to repeat |
 | `POST /api/families` | ASHA | Add a family in one of her own areas |
 | `GET /api/anm/overview`, `GET /api/anm/visits/:id` | nurse, supervisor | Alerts, visits, overdue list |
 | `POST /api/anm/alerts/:visitId` | nurse | `seen`, `visiting` or `refer` |
+| `POST /api/anm/signals` | nurse | Confirm or close a sickness signal |
+| `PATCH /api/admin/areas/:id` | supervisor | Place a ward on the map: `{lat, lng}`, rounded to about 100 m |
 | `/api/admin/*` | supervisor | Coverage, accounts, areas, assignments, delete the team |
 
 ## Sarvam calls

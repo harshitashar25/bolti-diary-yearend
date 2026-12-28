@@ -21,7 +21,8 @@ export function AuthForm({ title, intro, fields, endpoint, submitLabel, children
   const { session, refresh } = useSession();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const role = session?.user?.role;
+  // A practice visitor is not signed in to anything real: let them start a team or sign in.
+  const role = session?.user?.isDemo ? undefined : session?.user?.role;
   useEffect(() => {
     if (!role) return;
     const next = new URLSearchParams(window.location.search).get("next") ?? "";

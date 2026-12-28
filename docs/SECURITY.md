@@ -8,6 +8,8 @@
 
 **Health data.** Server logs hold route, status and time only. Audio is passed to Sarvam and not stored by the server; the phone deletes it when the record is confirmed. Signing out erases records from that phone. A supervisor can delete the team and everything in it. Practice teams are removed after 48 hours, when the next practice team is created.
 
+**Map.** The supervisor's browser loads map pictures from OpenStreetMap, which therefore sees her IP address, this site's address and roughly which area she is looking at. No health data is sent. A ward has one point, rounded to about 100 m; houses are never placed. Her own location is read only when she presses the button.
+
 **Cost.** Paid calls are limited per team and per day for the whole site.
 
 **Known gaps**

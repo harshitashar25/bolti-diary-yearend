@@ -69,5 +69,15 @@ export async function createDemoOrg(q: Q, today: string) {
         h.headName,
       ]);
   }
+  // Invented positions. Ward 6 is left off the map, so a visitor can place it.
+  for (const [ward, lat, lng] of [[1, 28.812, 79.021], [2, 28.818, 79.034], [3, 28.806, 79.037], [4, 28.799, 79.024], [5, 28.809, 79.05]])
+    await q.query("update areas set lat = $2, lng = $3 where id = $1", [areaByWard.get(ward), lat, lng]);
+  // Two invented counts, so the nurse has something to decide on.
+  for (const [ward, symptom, people, houses, water] of [[4, "diarrhoea", 4, 3, true], [2, "fever", 2, 2, false]] as const)
+    await q.query(
+      `insert into illness_reports(org_id, id, asha_id, area_id, symptom, people, houses, same_water, danger, reported_at, received_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,false,$9,$9)`,
+      [orgId, `ill_demo_${ward}`, ids.asha, areaByWard.get(ward), symptom, people, houses, water, new Date().toISOString()],
+    );
   return ids;
 }

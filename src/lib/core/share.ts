@@ -20,6 +20,9 @@ export function waAlertLink(phone: string, a: AlertShare): string {
   return `https://wa.me/${d}?text=${encodeURIComponent(waAlertText(a))}`;
 }
 
+/** India's emergency ambulance number. */
+export const AMBULANCE = "108";
+
 export function telLink(phone: string): string {
   return `tel:${digitsOnly(phone)}`;
 }

@@ -5,9 +5,9 @@ import { useParams, useRouter } from "next/navigation";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/client/db";
 import { markAlerted } from "@/lib/client/runVisit";
-import { useSession } from "@/lib/client/session";
+import { useSession, useUser } from "@/lib/client/session";
 import { playPhrase, stopAudio } from "@/lib/audio/play";
-import { telLink, waAlertLink } from "@/lib/core/share";
+import { AMBULANCE, telLink, waAlertLink } from "@/lib/core/share";
 import { DISCLAIMER } from "@/lib/i18n/hi";
 import { useT } from "@/lib/i18n/ui";
 import { fmtWhen, replyText } from "@/components/format";
@@ -17,6 +17,7 @@ export default function AlertPage() {
   const router = useRouter();
   const t = useT();
   const anm = useSession().session?.anm ?? null;
+  const user = useUser();
   const visit = useLiveQuery(() => db().visits.get(id), [id]);
   const played = useRef(false);
   const red = visit?.hits.filter((h) => h.severity === "red") ?? [];
@@ -66,6 +67,16 @@ export default function AlertPage() {
           )}
         </div>
         {anm?.phone && <a href={telLink(anm.phone)} className="btn min-h-[64px] bg-white text-lg text-danger">{t(`${anm.name} को कॉल करें`, `Call ${anm.name}`)}</a>}
+        <div>
+          <a href={telLink(AMBULANCE)} className="btn min-h-[64px] w-full bg-white text-lg text-danger">{t(`एम्बुलेंस: ${AMBULANCE} पर कॉल`, `Call an ambulance: ${AMBULANCE}`)}</a>
+          <p className="mt-1">
+            {t(
+              `बताइए: गाँव ${user.village}${b ? `, वार्ड ${b.ward}` : ""}, पास की पहचान, क्या हुआ है और आपका नंबर।`,
+              `Tell them: ${user.village}${b ? `, ward ${b.ward}` : ""}, a landmark, what is wrong and your number.`,
+            )}{" "}
+            <Link href="/emergency" className="font-semibold underline">{t("मदद आने तक क्या करें", "What to do until they come")}</Link>
+          </p>
+        </div>
         <a
           href={waAlertLink(anm?.phone ?? "", { name, ward: b?.ward ?? null, ageDays: visit.type === "HBNC" && typeof age === "number" ? age : null, reasons: red.map((h) => h.messageHi) })}
           target="_blank"

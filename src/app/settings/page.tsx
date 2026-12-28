@@ -37,7 +37,7 @@ function Settings() {
   const [problem, setProblem] = useState("");
   const role = { asha: t("आशा", "ASHA"), anm: t("एएनएम", "Nurse"), admin: t("सुपरवाइज़र", "Supervisor") }[user.role];
   const leave = async () => {
-    if (user.role === "asha" && (await unsyncedCount()) > 0 && !confirm(t("कुछ विज़िट अभी भेजी नहीं गईं और इस फ़ोन से मिट जाएँगी। फिर भी साइन आउट करें?", "Some visits have not been sent yet and will be erased from this phone. Sign out anyway?"))) return;
+    if (user.role === "asha" && (await unsyncedCount()) > 0 && !confirm(t("कुछ रिकॉर्ड अभी भेजे नहीं गए और इस फ़ोन से मिट जाएँगे। फिर भी साइन आउट करें?", "Some records have not been sent yet and will be erased from this phone. Sign out anyway?"))) return;
     try {
       // Server first: if that fails she is still signed in and nothing has been erased.
       await signOut(async () => void (user.role === "asha" && (await deleteLocalData())));

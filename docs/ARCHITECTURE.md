@@ -26,10 +26,12 @@
 | `derive`, `validate` | Age, schedule, next visit; ranges, Fahrenheit suspicion, contradictions |
 | `followups` | One queue, at most three questions, doubtful danger signs first |
 | `rules` | 17 fixed rules |
+| `signals` | Ranks sickness counts per ward over 7 days: recorded, watch, nurse to check, confirmed |
+| `outcome` | When to ask how they are after a red alert |
 
 ## Data
 
-Tables are created by `src/lib/server/migrations.ts`: organisations, users, sessions, areas, assignments, households, beneficiaries, visits, alerts, responses, due items, plus a phrase cache and daily AI usage. Every health row carries `org_id`, and every query filters on it.
+Tables are created by `src/lib/server/migrations.ts`: organisations, users, sessions, areas, assignments, households, beneficiaries, visits, alerts, responses, outcomes, due items, sickness counts and the nurse's decisions on them, plus a phrase cache and daily AI usage. Every health row carries `org_id`, and every query filters on it.
 
 - **Saving is repeatable.** The phone picks the visit id and retries until the server answers. A confirmed visit is final; a late draft cannot reopen it.
 - **Red alerts travel first.** A draft with a red alert is uploaded before it is confirmed.
@@ -37,4 +39,4 @@ Tables are created by `src/lib/server/migrations.ts`: organisations, users, sess
 
 ## Offline
 
-A service worker keeps the app's pages. Families, the due list and visits are in IndexedDB. Recordings wait in a queue. The nurse's page needs a connection.
+A service worker keeps the app's pages. Families, the due list and visits are in IndexedDB. Recordings, outcomes and sickness counts wait in a queue. The nurse's page needs a connection.

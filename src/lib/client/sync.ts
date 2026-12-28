@@ -1,8 +1,10 @@
 "use client";
-// Two-way sync. Up: visits that are confirmed or carry a red alert. Down: families, due list, ANM replies.
+// Two-way sync. Up: visits that are confirmed or carry a red alert, then outcomes and sickness counts.
+// Down: families, due list, ANM replies.
 import { db, logDebug, type AreaRow, type DueItem, type VisitRow } from "./db";
 import { api, ApiError } from "./api";
 import type { Beneficiary } from "@/lib/core/types";
+import type { Outcome } from "@/lib/core/outcome";
 
 interface Pull {
   beneficiaries: Beneficiary[];
@@ -10,6 +12,7 @@ interface Pull {
   due: DueItem[];
   visits: VisitRow[];
   responses: { visitId: string; action: "seen" | "visiting" | "refer"; by: string; at: string }[];
+  outcomes: { visitId: string; value: Outcome; at: string }[];
 }
 
 const isRed = (v: VisitRow) => v.hits.some((h) => h.severity === "red");
@@ -33,13 +36,23 @@ export function syncNow(): Promise<void> {
   return running;
 }
 
+/** Keeps a row the server refuses and goes on; stops the round when the server cannot be reached. */
+async function attempt(event: string, fn: () => Promise<void>) {
+  try {
+    await fn();
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 0 || e.status === 401 || e.status >= 429)) throw e;
+    await logDebug(event, e instanceof ApiError ? e.code : "error");
+  }
+}
+
 async function round() {
   if (!navigator.onLine) return;
   const d = db();
   try {
     for (const v of (await d.visits.where("dirty").equals(1).toArray()).filter(wantsUpload)) {
-      try {
-        const { extraction: _x, dirty: _d, response: _r, ...rest } = v;
+      await attempt("visit_rejected", async () => {
+        const { extraction: _x, dirty: _d, response: _r, outcome: _o, outcomeDirty: _od, ...rest } = v;
         await api("/api/sync/visits", {
           body: { ...rest, status: v.status === "confirmed" ? "confirmed" : "draft" },
         });
@@ -50,11 +63,24 @@ async function round() {
           .modify((cur) => {
             if (cur.rev === v.rev) cur.dirty = 0;
           });
-      } catch (e) {
-        if (e instanceof ApiError && (e.status === 0 || e.status === 401 || e.status >= 429)) throw e;
-        await logDebug("visit_rejected", e instanceof ApiError ? e.code : "error"); // keep it and go on
-      }
+      });
     }
+    for (const v of await d.visits.filter((x) => x.outcomeDirty === 1).toArray())
+      await attempt("outcome_rejected", async () => {
+        const sent = v.outcome!;
+        await api("/api/sync/outcomes", { body: { visitId: v.id, ...sent } });
+        await d.visits
+          .where("id")
+          .equals(v.id)
+          .modify((cur) => {
+            if (cur.outcome?.at === sent.at) cur.outcomeDirty = 0;
+          });
+      });
+    for (const r of await d.illness.toArray())
+      await attempt("illness_rejected", async () => {
+        await api("/api/illness", { body: r });
+        await d.illness.delete(r.id);
+      });
     await pull();
   } catch (e) {
     await logDebug("sync_failed", e instanceof ApiError ? e.code : "error");
@@ -81,6 +107,13 @@ async function pull() {
     );
     for (const r of p.responses)
       await d.visits.update(r.visitId, { response: { action: r.action, by: r.by, at: r.at } });
+    for (const o of p.outcomes)
+      await d.visits
+        .where("id")
+        .equals(o.visitId)
+        .modify((cur) => {
+          if (!cur.outcomeDirty) cur.outcome = { value: o.value, at: new Date(o.at).getTime() };
+        });
     await d.settings.put({ key: "lastSync", value: Date.now() });
   });
 }
@@ -99,5 +132,7 @@ export function startSync(): () => void {
 }
 
 export async function unsyncedCount(): Promise<number> {
-  return (await db().visits.where("dirty").equals(1).toArray()).filter((v) => v.status === "confirmed").length;
+  const d = db();
+  const visits = await d.visits.filter((v) => (v.dirty === 1 && v.status === "confirmed") || v.outcomeDirty === 1).count();
+  return visits + (await d.illness.count());
 }
