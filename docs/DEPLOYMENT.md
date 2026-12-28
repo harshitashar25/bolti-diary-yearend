@@ -6,7 +6,8 @@ The app is one Docker service named `web` plus Railway Postgres.
 2. `railway add --database postgres`
 3. `railway add --service web --variables 'DATABASE_URL=${{Postgres.DATABASE_URL}}'`
 4. In the Railway dashboard open **web → Variables** and add `SARVAM_API_KEY`. Do not put it in a file or a command that is saved in your shell history.
-5. `railway up --service web`, then `railway domain --service web`. The build and health check settings come from [`railway.json`](../railway.json).
+5. In **web → Settings → Deploy**, set the health check path to `/api/health` and the timeout to 120 seconds.
+6. `railway up --service web`, then `railway domain --service web`.
 
 Check it:
 
@@ -24,7 +25,7 @@ You want `"ok":true,"database":true,"sarvam":true`.
 2. Merge or push to `main`. CI runs again, and Railway waits for it. If CI fails, nothing is deployed.
 3. Railway builds the `Dockerfile` and switches over only when `/api/health` answers. If it does not, the previous version keeps running.
 
-To connect a new project: `railway service source connect --service web --repo OWNER/REPO --branch main`, then turn on **web → Settings → Source → Wait for CI**.
+To connect a new project, first give the [Railway GitHub app](https://github.com/apps/railway-app/installations/new) access to the repository. Then run `railway service source connect --service web --repo OWNER/REPO --branch main` and turn on **web → Settings → Source → Wait for CI**.
 
 To go back, open **web → Deployments**, choose the last good one and press **Rollback**. Database changes are not rolled back, so migrations should only ever add things.
 
