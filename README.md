@@ -26,6 +26,14 @@ ASHA workers visit newborns and pregnant women at home, then write the same fact
 
 Recording works with no signal: the audio waits on the phone and is processed when the internet returns.
 
+## Languages
+
+The ASHA can speak and hear in **Hindi, Bengali, Marathi, Telugu, Tamil, Gujarati, Kannada, Malayalam, Odia, Punjabi and English**.
+
+- Hindi is transcribed in romanised form and English as spoken. The other nine languages are translated to English by Saaras, so one evidence check and one rule set cover them.
+- Questions, alerts and family advice are written in Hindi, translated by Mayura and spoken by Bulbul.
+- Accuracy has not been tested on real recordings in any of these languages.
+
 ## How Sarvam is used
 
 All calls are in [`src/lib/server/providers/sarvam.ts`](src/lib/server/providers/sarvam.ts), made by the server only.
